@@ -10,32 +10,32 @@ let cloudConnected = false;
 let collapsedFolders = {};
 let renameTarget = null;
 
-// История Undo / Redo и Поиск
 let historyMap = {};
 let historyTimer = null;
 let searchMatches = [];
 let currentMatchIdx = -1;
+let lastSmartEnter = 0;
 
 const QUICK_KEYS = [
-  { label: 'Tab', val: '  ' },
-  { label: '<', val: '<' },
-  { label: '>', val: '>' },
-  { label: '{', val: '{' },
-  { label: '}', val: '}' },
+  { label: 'Tab', val: '    ' },
+  { label: ':', val: ':' },
   { label: '(', val: '(' },
   { label: ')', val: ')' },
+  { label: '{', val: '{' },
+  { label: '}', val: '}' },
   { label: '[', val: '[' },
   { label: ']', val: ']' },
+  { label: '<', val: '<' },
+  { label: '>', val: '>' },
   { label: '"', val: '"' },
   { label: "'", val: "'" },
-  { label: '/', val: '/' },
   { label: '=', val: '=' },
+  { label: '/', val: '/' },
   { label: ';', val: ';' },
-  { label: ':', val: ':' },
   { label: '_', val: '_' },
   { label: '-', val: '-' },
-  { label: '$', val: '$' },
-  { label: '!', val: '!' }
+  { label: '#', val: '#' },
+  { label: '$', val: '$' }
 ];
 
 function hasNative() {
@@ -63,7 +63,7 @@ let sc=0,bs=+localStorage.getItem('t_bs')||0;document.getElementById('bs').inner
 let bars=[],cam=0,R=76,G=0.42,p={x:120,y:200,vx:0,vy:0,b:null,a:0,av:0.065};
 function addB(x){bars.push({x,y:H*0.25+Math.random()*H*0.3,ok:false})}
 function init(){sc=0;document.getElementById('sc').innerText=0;bars=[];for(let i=0;i<8;i++)addB(130+i*190);p.b=bars[0];p.a=-0.8;p.av=0.068;p.vx=p.vy=cam=0}
-function jump(){if(p.b){let s=p.av*R*1.38;p.vx=Math.cos(p.a)*s+2.2;p.vy=-Math.abs(Math.sin(p.a)*s)-6.8;p.b=null}}
+function jump(){if(p.b){let s=p.av*R*1.38;p.vx=Math.cos(p.a)*s+2.2;p.vy=-Math.abs(Math.sin(p.a)*s)-6.8;p.b=null;if(window.iOS)window.iOS.vibrate()}}
 addEventListener('touchstart',e=>{e.preventDefault();jump()},{passive:false});addEventListener('mousedown',jump);init();
 function loop(){
   if(p.b){p.av+=-0.0038*Math.sin(p.a);if(Math.abs(p.av)<0.055&&Math.abs(p.a)<0.2)p.av=p.av>=0?0.065:-0.065;p.a+=p.av;p.x=p.b.x+Math.sin(p.a)*R;p.y=p.b.y+Math.cos(p.a)*R}
@@ -98,12 +98,23 @@ const BLANK_HTML = `<!DOCTYPE html>
     let n = 0;
     document.getElementById('tapBtn').onclick = () => {
       n++;
+      if (window.iOS) window.iOS.vibrate();
       document.getElementById('tapBtn').innerText = 'Нажми: ' + n;
       console.log('Клик #' + n);
     };
   <\/script>
 </body>
 </html>`;
+
+const PY_SAMPLE = `def skin_67():
+    print("Активирован skin_67")
+    return True
+
+# Пример цикла с авто-табом
+while True:
+    skin_67()
+    break
+`;
 
 const TOOL_HTML = `<!DOCTYPE html>
 <html lang="ru">
@@ -129,6 +140,7 @@ const TOOL_HTML = `<!DOCTYPE html>
       const li = document.createElement('li');
       li.innerText = inp.value;
       document.getElementById('list').appendChild(li);
+      if (window.iOS) window.iOS.vibrate();
       console.log('Добавлено: ' + inp.value);
       inp.value = '';
     }
@@ -139,10 +151,11 @@ const TOOL_HTML = `<!DOCTYPE html>
 const TEMPLATES = {
   turniki: { appName: 'Turniki2D', bundleId: 'com.tigran.turniki.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: TURNIKI_HTML }] },
   blank: { appName: 'MonoApp', bundleId: 'com.tigran.app.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }] },
-  python: { appName: 'PyApp', bundleId: 'com.tigran.py.', pip: ['micropip'], folders: ['icon', 'src'], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }, { path: 'src/main.py', lang: 'py', content: 'print("Hello iOS")\n' }] },
+  python: { appName: 'PyApp', bundleId: 'com.tigran.py.', pip: ['micropip'], folders: ['icon', 'src'], files: [{ path: 'src/main.py', lang: 'py', content: PY_SAMPLE }, { path: 'index.html', lang: 'html', content: BLANK_HTML }] },
   tool: { appName: 'NotesIPA', bundleId: 'com.tigran.notes.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: TOOL_HTML }] }
 };
 
+// === ПАНЕЛЬ БЫСТРЫХ КЛАВИШ БЕЗ ЛОЖНЫХ НАЖАТИЙ ПРИ СКРОЛЛЕ ===
 function initQuickKeys() {
   const bar = document.getElementById('quickKeysBar');
   if (!bar) return;
@@ -152,10 +165,38 @@ function initQuickKeys() {
     btn.type = 'button';
     btn.className = 'qkey';
     btn.textContent = k.label;
-    btn.addEventListener('pointerdown', (e) => {
+
+    let sx = 0, sy = 0, moved = false, touched = false;
+
+    btn.addEventListener('touchstart', (e) => {
+      if (!e.touches.length) return;
+      touched = true;
+      moved = false;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+    }, { passive: true });
+
+    btn.addEventListener('touchmove', (e) => {
+      if (!e.touches.length) return;
+      if (Math.abs(e.touches[0].clientX - sx) > 8 || Math.abs(e.touches[0].clientY - sy) > 8) {
+        moved = true;
+      }
+    }, { passive: true });
+
+    btn.addEventListener('touchend', (e) => {
+      if (!moved) {
+        e.preventDefault();
+        insertKey(k.val);
+      }
+      setTimeout(() => { touched = false; }, 320);
+    });
+
+    btn.addEventListener('mousedown', (e) => {
+      if (touched) return;
       e.preventDefault();
       insertKey(k.val);
     });
+
     bar.appendChild(btn);
   });
 }
@@ -171,10 +212,155 @@ function insertKey(val) {
   area.setSelectionRange(pos, pos);
   pushHistoryNow();
   autoSave();
-  checkErrors();
+  updateEditorVisuals();
   if (document.getElementById('searchBox').classList.contains('open')) findMatches();
 }
 
+// === АВТО-ТАБ КАК В PYCHARM ===
+function getIndentUnit() {
+  const path = getCurrentFilePath() || '';
+  return path.endsWith('.py') ? '    ' : '  ';
+}
+
+function handleSmartEnter() {
+  const now = Date.now();
+  if (now - lastSmartEnter < 60) return;
+  lastSmartEnter = now;
+
+  const area = document.getElementById('codeArea');
+  const start = area.selectionStart ?? area.value.length;
+  const end = area.selectionEnd ?? area.value.length;
+  const before = area.value.slice(0, start);
+  const after = area.value.slice(end);
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const currentLine = before.slice(lineStart);
+  const baseIndent = (currentLine.match(/^[ \t]*/) || [''])[0];
+  const trimmed = currentLine.trim();
+  const unit = getIndentUnit();
+
+  let extra = '';
+  if (trimmed.endsWith(':')) {
+    extra = '    ';
+  } else if (trimmed.endsWith('{') || trimmed.endsWith('[') || trimmed.endsWith('(')) {
+    extra = unit;
+  } else if (/^<[a-zA-Z][^/>]*>$/.test(trimmed) && !/^<(br|hr|img|input|meta|link)\b/i.test(trimmed)) {
+    extra = unit;
+  }
+
+  if (trimmed.endsWith('{') && after.startsWith('}')) {
+    const ins = '\n' + baseIndent + extra + '\n' + baseIndent;
+    area.value = before + ins + after;
+    const pos = start + 1 + baseIndent.length + extra.length;
+    area.setSelectionRange(pos, pos);
+  } else {
+    const ins = '\n' + baseIndent + extra;
+    area.value = before + ins + after;
+    const pos = start + ins.length;
+    area.setSelectionRange(pos, pos);
+  }
+
+  pushHistoryNow();
+  autoSave();
+  updateEditorVisuals();
+}
+
+function bindSmartEditorEvents() {
+  const area = document.getElementById('codeArea');
+  if (!area) return;
+
+  area.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      insertKey(getIndentUnit());
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSmartEnter();
+    }
+  });
+
+  area.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertLineBreak') {
+      e.preventDefault();
+      handleSmartEnter();
+    }
+  });
+}
+
+// === ПОДСВЕТКА СИНТАКСИСА PYCHARM ===
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function highlightCode(text, lang) {
+  if (text.startsWith('/*IPABIN-')) {
+    return `<span class="tok-com">${escapeHtml(text)}</span>`;
+  }
+
+  const isPyStyle = ['py', 'sh', 'yml', 'yaml'].includes(lang);
+  const tokenRe = isPyStyle
+    ? /(#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|async|lambda|return|yield)\b|\b(?:while|for|break|continue)\b|\b(?:if|elif|else|try|except|finally|raise|import|from|as|with|pass|in|is|not|and|or|self|True|False|None)\b|\b[a-zA-Z_]\w*(?=\s*\()|\b\d+(?:\.\d+)?\b)/g
+    : /(\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[a-zA-Z][\w-]*|\/?>|\b(?:def|function|class|async|lambda|return|yield)\b|\b(?:while|for|do|break|continue)\b|\b(?:if|elif|else|try|catch|except|finally|import|from|export|default|const|let|var|new|await|switch|case|typeof|this|self|True|False|None|true|false|null|undefined)\b|\b[a-zA-Z_]\w*(?=\s*\()|\b\d+(?:\.\d+)?\b)/g;
+
+  const fnSet = new Set(['def', 'function', 'class', 'async', 'lambda', 'return', 'yield']);
+  const loopSet = new Set(['while', 'for', 'do', 'break', 'continue']);
+  const kwSet = new Set(['if', 'elif', 'else', 'try', 'catch', 'except', 'finally', 'raise', 'import', 'from', 'as', 'with', 'pass', 'in', 'is', 'not', 'and', 'or', 'export', 'default', 'const', 'let', 'var', 'new', 'await', 'switch', 'case', 'typeof', 'this', 'self', 'True', 'False', 'None', 'true', 'false', 'null', 'undefined']);
+
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(text)) !== null) {
+    if (m.index > last) out += escapeHtml(text.slice(last, m.index));
+    const tok = m[0];
+    const esc = escapeHtml(tok);
+
+    if (tok.startsWith('#') || tok.startsWith('//') || tok.startsWith('/*')) {
+      out += `<span class="tok-com">${esc}</span>`;
+    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) {
+      out += `<span class="tok-str">${esc}</span>`;
+    } else if (tok.startsWith('<') || tok === '>' || tok === '/>') {
+      out += `<span class="tok-tag">${esc}</span>`;
+    } else if (fnSet.has(tok)) {
+      out += `<span class="tok-fn">${esc}</span>`;
+    } else if (loopSet.has(tok)) {
+      out += `<span class="tok-loop">${esc}</span>`;
+    } else if (kwSet.has(tok)) {
+      out += `<span class="tok-kw">${esc}</span>`;
+    } else if (/^\d/.test(tok)) {
+      out += `<span class="tok-num">${esc}</span>`;
+    } else {
+      out += `<span class="tok-call">${esc}</span>`;
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < text.length) out += escapeHtml(text.slice(last));
+  return out + '\n ';
+}
+
+function updateEditorVisuals() {
+  const area = document.getElementById('codeArea');
+  const hl = document.getElementById('codeHighlight');
+  if (!area || !hl) return;
+  const path = getCurrentFilePath() || '';
+  const lang = (path.split('.').pop() || 'js').toLowerCase();
+  hl.innerHTML = highlightCode(area.value, lang);
+  checkErrors();
+  syncScroll();
+}
+
+function syncScroll() {
+  const area = document.getElementById('codeArea');
+  const hl = document.getElementById('codeHighlight');
+  const gut = document.getElementById('lineGutter');
+  if (gut) gut.scrollTop = area.scrollTop;
+  if (hl) {
+    hl.scrollTop = area.scrollTop;
+    hl.scrollLeft = area.scrollLeft;
+  }
+}
+
+// === UNDO / REDO И ПОИСК ===
 function getCurrentFilePath() {
   if (!currentProject) return null;
   const sel = document.getElementById('editorFileSelect');
@@ -183,9 +369,7 @@ function getCurrentFilePath() {
 }
 
 function ensureHistory(path, content) {
-  if (!historyMap[path]) {
-    historyMap[path] = { stack: [content], idx: 0 };
-  }
+  if (!historyMap[path]) historyMap[path] = { stack: [content], idx: 0 };
   return historyMap[path];
 }
 
@@ -194,10 +378,7 @@ function pushHistoryNow() {
   if (!path) return;
   const val = document.getElementById('codeArea').value;
   const h = ensureHistory(path, val);
-  if (h.stack[h.idx] === val) {
-    updateUndoRedoUI();
-    return;
-  }
+  if (h.stack[h.idx] === val) { updateUndoRedoUI(); return; }
   h.stack = h.stack.slice(0, h.idx + 1);
   h.stack.push(val);
   if (h.stack.length > 80) h.stack.shift();
@@ -215,11 +396,7 @@ function updateUndoRedoUI() {
   const uBtn = document.getElementById('undoBtn');
   const rBtn = document.getElementById('redoBtn');
   if (!uBtn || !rBtn) return;
-  if (!path || !historyMap[path]) {
-    uBtn.disabled = true;
-    rBtn.disabled = true;
-    return;
-  }
+  if (!path || !historyMap[path]) { uBtn.disabled = true; rBtn.disabled = true; return; }
   const h = historyMap[path];
   uBtn.disabled = h.idx <= 0;
   rBtn.disabled = h.idx >= h.stack.length - 1;
@@ -234,9 +411,8 @@ function undoCode() {
   h.idx--;
   document.getElementById('codeArea').value = h.stack[h.idx];
   autoSave();
-  checkErrors();
+  updateEditorVisuals();
   updateUndoRedoUI();
-  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
 }
 
 function redoCode() {
@@ -248,15 +424,13 @@ function redoCode() {
   h.idx++;
   document.getElementById('codeArea').value = h.stack[h.idx];
   autoSave();
-  checkErrors();
+  updateEditorVisuals();
   updateUndoRedoUI();
-  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
 }
 
 function toggleSearchBar() {
   const box = document.getElementById('searchBox');
-  const open = box.classList.toggle('open');
-  if (open) {
+  if (box.classList.toggle('open')) {
     document.getElementById('findInput').focus();
     findMatches();
   }
@@ -312,7 +486,7 @@ function replaceCurrent() {
   area.value = area.value.slice(0, m.start) + rep + area.value.slice(m.end);
   pushHistoryNow();
   autoSave();
-  checkErrors();
+  updateEditorVisuals();
   findMatches();
   if (searchMatches.length) jumpMatch(0);
 }
@@ -329,14 +503,15 @@ function replaceAllMatches() {
   area.value = area.value.replace(re, () => rep);
   pushHistoryNow();
   autoSave();
-  checkErrors();
+  updateEditorVisuals();
   findMatches();
   const s = document.getElementById('saveStatus');
   s.style.display = 'block';
-  s.innerText = `Заменено совпадений: ${count}`;
+  s.innerText = `Заменено: ${count}`;
   setTimeout(() => { s.style.display = 'none'; }, 1400);
 }
 
+// === БАЗОВАЯ ЛОГИКА ===
 function makeDefaultIconDataUrl(name) {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -365,9 +540,7 @@ function ensureProjectStructure(proj) {
   } else {
     proj.iconPath = iconFile.path;
     iconFile.isIcon = true;
-    if (iconFile.content.startsWith('data:image/')) {
-      proj.iconBase64 = iconFile.content.split(',')[1];
-    }
+    if (iconFile.content.startsWith('data:image/')) proj.iconBase64 = iconFile.content.split(',')[1];
   }
 
   proj.files.forEach(f => {
@@ -404,7 +577,7 @@ function closeAlert() { document.getElementById('lcAlertOverlay').style.display 
 function openSettings() {
   document.getElementById('cloudAutoToggle').checked = cloudAutoEnabled;
   document.getElementById('cloudStatusText').innerText = cloudConnected
-    ? 'iCloud подключён. Проекты синхронизируются напрямую без файлов.'
+    ? 'iCloud подключён. Проекты синхронизируются напрямую.'
     : 'Подключи папку iCloud Drive один раз — дальше проекты синхронизируются автоматически.';
   document.getElementById('settingsModal').style.display = 'flex';
 }
@@ -422,6 +595,7 @@ function onNativeInitState(b64) {
 
 window.addEventListener('DOMContentLoaded', () => {
   initQuickKeys();
+  bindSmartEditorEvents();
   const savedTheme = localStorage.getItem(KEY_THEME);
   if (savedTheme === 'light') {
     document.body.classList.add('light');
@@ -473,9 +647,7 @@ function autoSave() {
   currentProject.updatedAt = Date.now();
   const sel = document.getElementById('editorFileSelect');
   const f = currentProject.files[sel.value];
-  if (f && !isImageFile(f)) {
-    f.content = document.getElementById('codeArea').value;
-  }
+  if (f && !isImageFile(f)) f.content = document.getElementById('codeArea').value;
   try { localStorage.setItem(KEY_DRAFT, JSON.stringify(currentProject)); } catch (e) {}
 }
 
@@ -520,7 +692,7 @@ function upsertProject(p) {
   try {
     localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects));
   } catch (e) {
-    showAlert('Память браузера', 'Проект открыт, но лимит кэша 5 МБ заполнен. Используй ZIP-бэкап или iCloud в Настройках.');
+    showAlert('Память заполнена', 'Лимит кэша 5 МБ заполнен. Используй ZIP-бэкап или iCloud в Настройках.');
   }
   if (cloudAutoEnabled && cloudConnected) syncCloudNow(true, true);
 }
@@ -602,6 +774,19 @@ function switchTab(name, el) {
   if (name === 'preview') renderLivePreview();
 }
 
+function makeUniquePath(desiredPath) {
+  if (!currentProject.files.some(x => x.path === desiredPath)) return desiredPath;
+  const slash = desiredPath.lastIndexOf('/');
+  const dir = slash >= 0 ? desiredPath.slice(0, slash + 1) : '';
+  const name = slash >= 0 ? desiredPath.slice(slash + 1) : desiredPath;
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let n = 2;
+  while (currentProject.files.some(x => x.path === `${dir}${base}_${n}${ext}`)) n++;
+  return `${dir}${base}_${n}${ext}`;
+}
+
 function loadIcon(e) {
   const f = e.target.files[0];
   if (!f || !currentProject) return;
@@ -609,12 +794,8 @@ function loadIcon(e) {
     const iconPath = currentProject.iconPath || 'icon/AppIcon.png';
     currentProject.iconBase64 = url.split(',')[1];
     let existing = currentProject.files.find(x => x.path === iconPath);
-    if (existing) {
-      existing.content = url;
-      existing.isIcon = true;
-    } else {
-      currentProject.files.push({ path: iconPath, lang: 'png', isIcon: true, content: url });
-    }
+    if (existing) { existing.content = url; existing.isIcon = true; }
+    else currentProject.files.push({ path: iconPath, lang: 'png', isIcon: true, content: url });
     ensureProjectStructure(currentProject);
     updateIconUI();
     renderFiles();
@@ -623,20 +804,35 @@ function loadIcon(e) {
   e.target.value = '';
 }
 
-function addImageAsset(e) {
-  const f = e.target.files[0];
-  if (!f || !currentProject) return;
+function uploadFilesToFolder(e) {
+  const list = Array.from(e.target.files || []);
+  if (!list.length || !currentProject) return;
   const folder = document.getElementById('targetFolderSelect').value;
-  const cleanName = f.name.replace(/\.[^.]+$/, '') + '.png';
-  const fullPath = folder ? `${folder}/${cleanName}` : cleanName;
-  resizeImageToPng(f, (url) => {
-    const idx = currentProject.files.findIndex(x => x.path === fullPath);
-    const obj = { path: fullPath, lang: 'png', isIcon: false, content: url };
-    if (idx >= 0) currentProject.files[idx] = obj;
-    else currentProject.files.push(obj);
-    ensureProjectStructure(currentProject);
-    renderFiles();
-    autoSave();
+
+  list.forEach(file => {
+    const ext = (file.name.split('.').pop() || 'txt').toLowerCase();
+    const isImg = /^image\//.test(file.type) || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const rawPath = folder ? `${folder}/${file.name}` : file.name;
+    const finalPath = makeUniquePath(rawPath);
+
+    if (isImg) {
+      resizeImageToPng(file, (url) => {
+        currentProject.files.push({ path: finalPath, lang: 'png', isIcon: false, content: url });
+        ensureProjectStructure(currentProject);
+        renderFiles();
+        autoSave();
+      });
+    } else {
+      const r = new FileReader();
+      r.onload = ev => {
+        currentProject.files.push({ path: finalPath, lang: ext, content: String(ev.target.result || '') });
+        ensureProjectStructure(currentProject);
+        renderFiles();
+        updateEditorSelect();
+        autoSave();
+      };
+      r.readAsText(file);
+    }
   });
   e.target.value = '';
 }
@@ -670,7 +866,7 @@ function setAsAppIcon(fileIdx) {
   updateIconUI();
   renderFiles();
   autoSave();
-  showAlert('Иконка обновлена', `Теперь иконкой приложения выбран файл <b>${f.path}</b>.`);
+  showAlert('Иконка обновлена', `Теперь иконка: <b>${f.path}</b>.`);
 }
 
 // === ПАПКИ И ФАЙЛЫ ===
@@ -698,11 +894,8 @@ function createFile() {
   const raw = document.getElementById('newItemName').value.trim().replace(/^\/+/, '');
   if (!raw || !currentProject) return;
   const base = document.getElementById('targetFolderSelect').value;
-  const fullPath = base ? `${base}/${raw}` : raw;
+  const fullPath = makeUniquePath(base ? `${base}/${raw}` : raw);
   const ext = (fullPath.split('.').pop() || 'txt').toLowerCase();
-  if (currentProject.files.some(x => x.path === fullPath)) {
-    return showAlert('Файл существует', `Файл ${fullPath} уже есть.`);
-  }
   currentProject.files.push({ path: fullPath, lang: ext, content: '' });
   ensureProjectStructure(currentProject);
   document.getElementById('newItemName').value = '';
@@ -750,9 +943,7 @@ function renderFiles() {
         </div>
       </div>`;
 
-    if (!isClosed) {
-      inside.forEach(({ f, i }) => { html += renderFileRow(f, i, true); });
-    }
+    if (!isClosed) inside.forEach(({ f, i }) => { html += renderFileRow(f, i, true); });
   });
 
   document.getElementById('fileList').innerHTML = html;
@@ -835,10 +1026,7 @@ function confirmRename() {
 
 function deleteFolder(folder) {
   currentProject.folders = currentProject.folders.filter(f => f !== folder && !f.startsWith(folder + '/'));
-  currentProject.files = currentProject.files.filter(f => {
-    if (f.path === 'index.html') return true;
-    return !f.path.startsWith(folder + '/');
-  });
+  currentProject.files = currentProject.files.filter(f => f.path === 'index.html' ? true : !f.path.startsWith(folder + '/'));
   ensureProjectStructure(currentProject);
   renderFiles();
   updateEditorSelect();
@@ -854,7 +1042,7 @@ function delFile(i) {
   autoSave();
 }
 
-// === РЕДАКТОР + ШИФРОВАНИЕ ===
+// === РЕДАКТОР ===
 function jumpEdit(i) {
   switchTab('editor', document.querySelectorAll('.tab')[2]);
   document.getElementById('editorFileSelect').value = i;
@@ -878,7 +1066,7 @@ function openFileInEditor() {
     document.getElementById('errPopup').style.display = 'none';
     ensureHistory(f.path, f.content);
     updateUndoRedoUI();
-    checkErrors();
+    updateEditorVisuals();
     if (document.getElementById('searchBox').classList.contains('open')) findMatches();
   }
 }
@@ -886,12 +1074,8 @@ function openFileInEditor() {
 function onCodeInput() {
   autoSave();
   scheduleHistoryPush();
-  checkErrors();
+  updateEditorVisuals();
   if (document.getElementById('searchBox').classList.contains('open')) findMatches();
-}
-
-function syncScroll() {
-  document.getElementById('lineGutter').scrollTop = document.getElementById('codeArea').scrollTop;
 }
 
 function checkErrors() {
@@ -929,7 +1113,6 @@ function checkErrors() {
       ? `<div class="l-num"><span class="err-dot" onclick="showErr(${ln})"></span>${ln}</div>`
       : `<div class="l-num">${ln}</div>`;
   }).join('');
-  syncScroll();
 }
 
 function showErr(ln) {
@@ -950,35 +1133,29 @@ function saveCurrentCode() {
 function runEncrypt() {
   const text = document.getElementById('codeArea').value;
   if (!text) return;
-  if (text.trim().startsWith('/*IPABIN-')) return showAlert('Уже зашифровано', 'Этот файл уже в бинарном/AES-256 виде.');
+  if (text.trim().startsWith('/*IPABIN-')) return showAlert('Уже зашифровано', 'Этот файл уже зашифрован.');
   const password = document.getElementById('cryptoPass').value;
   const mode = document.getElementById('cryptoMode').value;
-  if (hasNative()) {
-    sendNative({ action: 'encryptCode', text, password, mode });
-  } else {
-    showAlert('CryptoKit', 'Нативное шифрование AES-256 работает внутри iOS приложения.');
-  }
+  if (hasNative()) sendNative({ action: 'encryptCode', text, password, mode });
+  else showAlert('CryptoKit', 'Шифрование AES-256 работает внутри iOS приложения.');
 }
 
 function runDecrypt() {
   const text = document.getElementById('codeArea').value;
   if (!text.trim().startsWith('/*IPABIN-')) return showAlert('Не зашифровано', 'Этот файл не содержит шифрования IPABIN.');
   const password = document.getElementById('cryptoPass').value;
-  if (hasNative()) {
-    sendNative({ action: 'decryptCode', text, password });
-  } else {
-    showAlert('CryptoKit', 'Расшифровка AES-256 работает внутри iOS приложения.');
-  }
+  if (hasNative()) sendNative({ action: 'decryptCode', text, password });
+  else showAlert('CryptoKit', 'Расшифровка работает внутри iOS приложения.');
 }
 
 function onCryptoResult(b64) {
   const res = decodeB64Json(b64);
-  if (!res.ok) return showAlert('Ошибка шифрования', res.error);
+  if (!res.ok) return showAlert('Ошибка', res.error);
   document.getElementById('codeArea').value = res.text;
   pushHistoryNow();
   autoSave();
-  checkErrors();
-  showAlert('Готово', res.mode === 'encrypt' ? 'Код зашифрован (AES-256).' : 'Код успешно разбинарен обратно.');
+  updateEditorVisuals();
+  showAlert('Готово', res.mode === 'encrypt' ? 'Код зашифрован (AES-256).' : 'Код успешно разбинарен.');
 }
 
 // === PIP ===
@@ -1003,13 +1180,13 @@ function renderPip() {
   ).join('');
 }
 
-// === БЫСТРЫЙ ПРЕДПРОСМОТР + БРАУЗЕР ===
+// === БЫСТРЫЙ RAM-ПРЕДПРОСМОТР + НАТИВНЫЙ ПОЛНЫЙ ЭКРАН + БРАУЗЕР ===
 function renderLivePreview() {
   if (!currentProject) return;
   autoSave();
   document.getElementById('previewConsole').innerHTML = 'Запуск...';
   if (hasNative()) {
-    sendNative({ action: 'startPreview', files: currentProject.files, browser: 'none' });
+    sendNative({ action: 'startPreview', files: currentProject.files, mode: 'inline' });
   } else {
     const idxFile = currentProject.files.find(x => x.path === 'index.html') || currentProject.files[0];
     document.getElementById('previewFrame').srcdoc = idxFile ? idxFile.content : '';
@@ -1019,22 +1196,35 @@ function renderLivePreview() {
 function onPreviewReady(b64) {
   const res = decodeB64Json(b64);
   if (res.url) document.getElementById('previewFrame').src = res.url;
-}
-
-function openExternalBrowser(browser) {
-  if (!currentProject) return;
-  autoSave();
-  if (hasNative()) {
-    sendNative({ action: 'startPreview', files: currentProject.files, browser });
+  const wifiBox = document.getElementById('wifiLiveBox');
+  if (res.wifiUrl) {
+    wifiBox.style.display = 'block';
+    wifiBox.innerText = 'Wi-Fi Live (открой с другого устройства): ' + res.wifiUrl;
   } else {
-    showAlert('Браузер', 'Запуск локального сервера для Safari/Brave/Chrome работает внутри iOS приложения.');
+    wifiBox.style.display = 'none';
   }
 }
 
-function toggleFullscreen() {
-  const card = document.getElementById('previewCard');
-  const isFs = card.classList.toggle('preview-fullscreen');
-  document.getElementById('fsBtn').innerText = isFs ? 'Свернуть' : 'На весь экран';
+function openNativeFullscreen() {
+  if (!currentProject) return;
+  autoSave();
+  if (hasNative()) {
+    sendNative({ action: 'startPreview', files: currentProject.files, mode: 'native' });
+  } else {
+    const card = document.getElementById('previewCard');
+    const isFs = card.classList.toggle('preview-fullscreen');
+    document.getElementById('fsBtn').innerText = isFs ? 'Свернуть' : 'На весь экран';
+  }
+}
+
+function openInSystemBrowser() {
+  if (!currentProject) return;
+  autoSave();
+  if (hasNative()) {
+    sendNative({ action: 'startPreview', files: currentProject.files, mode: 'browser' });
+  } else {
+    showAlert('Браузер', 'Открытие локального сервера в браузере работает внутри iOS приложения.');
+  }
 }
 
 // === iCLOUD + ZIP БЭКАП ===
@@ -1067,33 +1257,29 @@ function syncCloudNow(pushOnly, silent) {
 
 function onCloudSyncResult(b64) {
   const res = decodeB64Json(b64);
-  if (!res.ok) {
-    if (!window._cloudSilent) showAlert('iCloud', res.error);
-    return;
-  }
+  if (!res.ok) { if (!window._cloudSilent) showAlert('iCloud', res.error); return; }
   try {
-    const merged = JSON.parse(res.data);
-    savedProjects = merged;
+    savedProjects = JSON.parse(res.data);
     try { localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects)); } catch (e) {}
     renderSavedProjects();
-    if (!window._cloudSilent) showAlert('iCloud синхронизирован', `Актуальных проектов: ${res.count}`);
+    if (!window._cloudSilent) showAlert('iCloud синхронизирован', `Проектов: ${res.count}`);
   } catch (e) {}
 }
 
 function exportAllProjectsZip() {
   if (!savedProjects.length) return showAlert('Пусто', 'Сначала сохрани хотя бы один проект.');
-  if (!hasNative()) return showAlert('ZIP-бэкап', 'Доступно внутри iOS приложения.');
+  if (!hasNative()) return showAlert('ZIP', 'Доступно внутри iOS приложения.');
   sendNative({ action: 'exportAllZip', data: JSON.stringify(savedProjects) });
 }
 
 function onBackupExportDone(b64) {
   const res = decodeB64Json(b64);
   if (res.error) showAlert('Ошибка ZIP', res.error);
-  else showAlert('ZIP создан', `Архив <b>${res.filename}</b> готов — перешли его на другое устройство.`);
+  else showAlert('ZIP создан', `Архив <b>${res.filename}</b> готов.`);
 }
 
 function importAllProjectsZip() {
-  if (!hasNative()) return showAlert('ZIP-импорт', 'Доступно внутри iOS приложения.');
+  if (!hasNative()) return showAlert('ZIP', 'Доступно внутри iOS приложения.');
   sendNative({ action: 'importAllZip' });
 }
 
@@ -1118,10 +1304,10 @@ function onBackupImportDone(b64) {
   }
 }
 
-// === ИМПОРТ САЙТА ИЗ ZIP + РАСПАКОВКА IPA ===
+// === ИМПОРТ САЙТА ИЗ ZIP + IPA ===
 function openSiteZipPicker() {
   if (hasNative()) sendNative({ action: 'pickSiteZip' });
-  else showAlert('ZIP-сайт', 'Импорт сайта из .ZIP работает внутри iOS приложения.');
+  else showAlert('ZIP', 'Импорт сайта из .ZIP работает внутри iOS приложения.');
 }
 
 function onSiteZipExtractedB64(b64) {
@@ -1142,8 +1328,7 @@ function onSiteZipExtractedB64(b64) {
     upsertProject(p);
     renderSavedProjects();
     openWorkspace(p);
-    const skipNote = res.skipped ? `<br>Пропущено крупных/бинарных файлов: ${res.skipped}` : '';
-    showAlert('Сайт загружен', `Проект <b>${p.appName}</b> создан.<br>Файлов: ${p.files.length}, папок: ${p.folders.length}${skipNote}`);
+    showAlert('Сайт загружен', `Проект <b>${p.appName}</b> создан (${p.files.length} файлов).`);
   } catch (e) {
     showAlert('Ошибка', 'Сбой импорта ZIP: ' + e.message);
   }
@@ -1155,8 +1340,6 @@ function openNativeIPAPicker() {
 }
 
 function handleIPAFileUpload(e) {
-  const f = e.target.files[0];
-  if (!f) return;
   showAlert('LiveContainer', 'Распаковка .IPA работает внутри iOS приложения.');
   e.target.value = '';
 }
@@ -1187,7 +1370,6 @@ function onIPAExtractedB64(b64) {
   }
 }
 
-// === СБОРКА IPA ===
 function buildOfflineIPA() {
   if (!currentProject) return;
   ensureProjectStructure(currentProject);
@@ -1199,7 +1381,7 @@ function buildOfflineIPA() {
   }
   btn.innerText = 'Сборка...';
   out.style.display = 'block';
-  out.innerText = 'Упаковываем все папки, файлы и иконку в .ipa...';
+  out.innerText = 'Упаковываем проект в .ipa...';
 
   if (hasNative()) {
     sendNative({
