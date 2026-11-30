@@ -10,6 +10,34 @@ let cloudConnected = false;
 let collapsedFolders = {};
 let renameTarget = null;
 
+// История Undo / Redo и Поиск
+let historyMap = {};
+let historyTimer = null;
+let searchMatches = [];
+let currentMatchIdx = -1;
+
+const QUICK_KEYS = [
+  { label: 'Tab', val: '  ' },
+  { label: '<', val: '<' },
+  { label: '>', val: '>' },
+  { label: '{', val: '{' },
+  { label: '}', val: '}' },
+  { label: '(', val: '(' },
+  { label: ')', val: ')' },
+  { label: '[', val: '[' },
+  { label: ']', val: ']' },
+  { label: '"', val: '"' },
+  { label: "'", val: "'" },
+  { label: '/', val: '/' },
+  { label: '=', val: '=' },
+  { label: ';', val: ';' },
+  { label: ':', val: ':' },
+  { label: '_', val: '_' },
+  { label: '-', val: '-' },
+  { label: '$', val: '$' },
+  { label: '!', val: '!' }
+];
+
 function hasNative() {
   return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder);
 }
@@ -115,6 +143,200 @@ const TEMPLATES = {
   tool: { appName: 'NotesIPA', bundleId: 'com.tigran.notes.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: TOOL_HTML }] }
 };
 
+function initQuickKeys() {
+  const bar = document.getElementById('quickKeysBar');
+  if (!bar) return;
+  bar.innerHTML = '';
+  QUICK_KEYS.forEach(k => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'qkey';
+    btn.textContent = k.label;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      insertKey(k.val);
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function insertKey(val) {
+  const area = document.getElementById('codeArea');
+  if (!area) return;
+  const start = area.selectionStart ?? area.value.length;
+  const end = area.selectionEnd ?? area.value.length;
+  area.value = area.value.slice(0, start) + val + area.value.slice(end);
+  const pos = start + val.length;
+  area.focus();
+  area.setSelectionRange(pos, pos);
+  pushHistoryNow();
+  autoSave();
+  checkErrors();
+  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
+}
+
+function getCurrentFilePath() {
+  if (!currentProject) return null;
+  const sel = document.getElementById('editorFileSelect');
+  const f = currentProject.files[sel.value];
+  return (f && !isImageFile(f)) ? f.path : null;
+}
+
+function ensureHistory(path, content) {
+  if (!historyMap[path]) {
+    historyMap[path] = { stack: [content], idx: 0 };
+  }
+  return historyMap[path];
+}
+
+function pushHistoryNow() {
+  const path = getCurrentFilePath();
+  if (!path) return;
+  const val = document.getElementById('codeArea').value;
+  const h = ensureHistory(path, val);
+  if (h.stack[h.idx] === val) {
+    updateUndoRedoUI();
+    return;
+  }
+  h.stack = h.stack.slice(0, h.idx + 1);
+  h.stack.push(val);
+  if (h.stack.length > 80) h.stack.shift();
+  h.idx = h.stack.length - 1;
+  updateUndoRedoUI();
+}
+
+function scheduleHistoryPush() {
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(pushHistoryNow, 380);
+}
+
+function updateUndoRedoUI() {
+  const path = getCurrentFilePath();
+  const uBtn = document.getElementById('undoBtn');
+  const rBtn = document.getElementById('redoBtn');
+  if (!uBtn || !rBtn) return;
+  if (!path || !historyMap[path]) {
+    uBtn.disabled = true;
+    rBtn.disabled = true;
+    return;
+  }
+  const h = historyMap[path];
+  uBtn.disabled = h.idx <= 0;
+  rBtn.disabled = h.idx >= h.stack.length - 1;
+}
+
+function undoCode() {
+  const path = getCurrentFilePath();
+  if (!path || !historyMap[path]) return;
+  clearTimeout(historyTimer);
+  const h = historyMap[path];
+  if (h.idx <= 0) return;
+  h.idx--;
+  document.getElementById('codeArea').value = h.stack[h.idx];
+  autoSave();
+  checkErrors();
+  updateUndoRedoUI();
+  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
+}
+
+function redoCode() {
+  const path = getCurrentFilePath();
+  if (!path || !historyMap[path]) return;
+  clearTimeout(historyTimer);
+  const h = historyMap[path];
+  if (h.idx >= h.stack.length - 1) return;
+  h.idx++;
+  document.getElementById('codeArea').value = h.stack[h.idx];
+  autoSave();
+  checkErrors();
+  updateUndoRedoUI();
+  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
+}
+
+function toggleSearchBar() {
+  const box = document.getElementById('searchBox');
+  const open = box.classList.toggle('open');
+  if (open) {
+    document.getElementById('findInput').focus();
+    findMatches();
+  }
+}
+
+function findMatches() {
+  const q = document.getElementById('findInput').value;
+  const text = document.getElementById('codeArea').value;
+  searchMatches = [];
+  currentMatchIdx = -1;
+  if (q) {
+    const lowText = text.toLowerCase();
+    const lowQ = q.toLowerCase();
+    let pos = 0;
+    while (true) {
+      const found = lowText.indexOf(lowQ, pos);
+      if (found === -1) break;
+      searchMatches.push({ start: found, end: found + q.length });
+      pos = found + Math.max(1, q.length);
+    }
+  }
+  if (searchMatches.length) {
+    currentMatchIdx = 0;
+    document.getElementById('findCount').innerText = `1/${searchMatches.length}`;
+  } else {
+    document.getElementById('findCount').innerText = '0/0';
+  }
+}
+
+function jumpMatch(dir) {
+  if (!searchMatches.length) findMatches();
+  if (!searchMatches.length) return;
+  currentMatchIdx = (currentMatchIdx + dir + searchMatches.length) % searchMatches.length;
+  const m = searchMatches[currentMatchIdx];
+  const area = document.getElementById('codeArea');
+  area.focus();
+  area.setSelectionRange(m.start, m.end);
+  const lineIdx = area.value.slice(0, m.start).split('\n').length - 1;
+  area.scrollTop = Math.max(0, lineIdx * 20 - 80);
+  syncScroll();
+  document.getElementById('findCount').innerText = `${currentMatchIdx + 1}/${searchMatches.length}`;
+}
+
+function replaceCurrent() {
+  const q = document.getElementById('findInput').value;
+  if (!q) return;
+  const rep = document.getElementById('replaceInput').value;
+  if (!searchMatches.length) findMatches();
+  if (!searchMatches.length) return;
+  if (currentMatchIdx < 0 || currentMatchIdx >= searchMatches.length) currentMatchIdx = 0;
+  const m = searchMatches[currentMatchIdx];
+  const area = document.getElementById('codeArea');
+  area.value = area.value.slice(0, m.start) + rep + area.value.slice(m.end);
+  pushHistoryNow();
+  autoSave();
+  checkErrors();
+  findMatches();
+  if (searchMatches.length) jumpMatch(0);
+}
+
+function replaceAllMatches() {
+  const q = document.getElementById('findInput').value;
+  if (!q) return;
+  const rep = document.getElementById('replaceInput').value;
+  const area = document.getElementById('codeArea');
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(escaped, 'gi');
+  const count = (area.value.match(re) || []).length;
+  if (!count) return;
+  area.value = area.value.replace(re, () => rep);
+  pushHistoryNow();
+  autoSave();
+  checkErrors();
+  findMatches();
+  const s = document.getElementById('saveStatus');
+  s.style.display = 'block';
+  s.innerText = `Заменено совпадений: ${count}`;
+  setTimeout(() => { s.style.display = 'none'; }, 1400);
+}
+
 function makeDefaultIconDataUrl(name) {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -169,8 +391,7 @@ function applyTheme(theme) {
 }
 
 function toggleTheme() {
-  const next = document.body.classList.contains('light') ? 'dark' : 'light';
-  applyTheme(next);
+  applyTheme(document.body.classList.contains('light') ? 'dark' : 'light');
 }
 
 function showAlert(title, msg) {
@@ -178,7 +399,6 @@ function showAlert(title, msg) {
   document.getElementById('lcAlertMsg').innerHTML = msg;
   document.getElementById('lcAlertOverlay').style.display = 'flex';
 }
-
 function closeAlert() { document.getElementById('lcAlertOverlay').style.display = 'none'; }
 
 function openSettings() {
@@ -201,6 +421,7 @@ function onNativeInitState(b64) {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  initQuickKeys();
   const savedTheme = localStorage.getItem(KEY_THEME);
   if (savedTheme === 'light') {
     document.body.classList.add('light');
@@ -265,7 +486,7 @@ function isImageFile(f) {
 function renderSavedProjects() {
   const el = document.getElementById('savedProjectsList');
   if (!savedProjects.length) {
-    el.innerHTML = '<div style="font-size:13px;color:var(--muted);text-align:center;padding:8px;">Нет проектов. Выбери заготовку ниже.</div>';
+    el.innerHTML = '<div style="font-size:13px;color:var(--muted);text-align:center;padding:8px;">Нет проектов. Выбери заготовку или импортируй ZIP.</div>';
     return;
   }
   el.innerHTML = savedProjects.map((p, i) => `
@@ -325,6 +546,7 @@ function useTemplate(k) {
 
 function openWorkspace(p) {
   currentProject = p;
+  historyMap = {};
   ensureProjectStructure(currentProject);
   document.getElementById('previewFrame').src = 'about:blank';
   document.getElementById('home-screen').classList.remove('active');
@@ -503,12 +725,10 @@ function renderFiles() {
   const folders = [...new Set(currentProject.folders)].sort();
   let html = '';
 
-  // Файлы в корне
   currentProject.files.forEach((f, i) => {
     if (!f.path.includes('/')) html += renderFileRow(f, i, false);
   });
 
-  // Папки и их содержимое
   folders.forEach(folder => {
     const isClosed = !!collapsedFolders[folder];
     const inside = currentProject.files
@@ -656,12 +876,23 @@ function openFileInEditor() {
   if (f && !isImageFile(f)) {
     document.getElementById('codeArea').value = f.content;
     document.getElementById('errPopup').style.display = 'none';
+    ensureHistory(f.path, f.content);
+    updateUndoRedoUI();
     checkErrors();
+    if (document.getElementById('searchBox').classList.contains('open')) findMatches();
   }
 }
 
-function onCodeInput() { autoSave(); checkErrors(); }
-function syncScroll() { document.getElementById('lineGutter').scrollTop = document.getElementById('codeArea').scrollTop; }
+function onCodeInput() {
+  autoSave();
+  scheduleHistoryPush();
+  checkErrors();
+  if (document.getElementById('searchBox').classList.contains('open')) findMatches();
+}
+
+function syncScroll() {
+  document.getElementById('lineGutter').scrollTop = document.getElementById('codeArea').scrollTop;
+}
 
 function checkErrors() {
   const text = document.getElementById('codeArea').value;
@@ -689,7 +920,9 @@ function checkErrors() {
     stack.forEach(u => { if (!lineErrors[u.ln]) lineErrors[u.ln] = `Строка ${u.ln}: Незакрытая скобка «${u.ch}»`; });
   }
   const cnt = Object.keys(lineErrors).length;
-  document.getElementById('errBadge').innerText = cnt ? `Ошибок: ${cnt}` : '';
+  const badge = document.getElementById('errBadge');
+  badge.innerText = cnt ? `Ошибок: ${cnt}` : 'Редактор';
+  badge.style.color = cnt ? 'var(--danger)' : 'var(--text)';
   document.getElementById('lineGutter').innerHTML = lines.map((_, i) => {
     const ln = i + 1;
     return lineErrors[ln]
@@ -706,6 +939,7 @@ function showErr(ln) {
 }
 
 function saveCurrentCode() {
+  pushHistoryNow();
   autoSave();
   const s = document.getElementById('saveStatus');
   s.style.display = 'block';
@@ -741,6 +975,7 @@ function onCryptoResult(b64) {
   const res = decodeB64Json(b64);
   if (!res.ok) return showAlert('Ошибка шифрования', res.error);
   document.getElementById('codeArea').value = res.text;
+  pushHistoryNow();
   autoSave();
   checkErrors();
   showAlert('Готово', res.mode === 'encrypt' ? 'Код зашифрован (AES-256).' : 'Код успешно разбинарен обратно.');
@@ -783,9 +1018,7 @@ function renderLivePreview() {
 
 function onPreviewReady(b64) {
   const res = decodeB64Json(b64);
-  if (res.url) {
-    document.getElementById('previewFrame').src = res.url;
-  }
+  if (res.url) document.getElementById('previewFrame').src = res.url;
 }
 
 function openExternalBrowser(browser) {
@@ -885,7 +1118,37 @@ function onBackupImportDone(b64) {
   }
 }
 
-// === РАСПАКОВКА И СБОРКА IPA ===
+// === ИМПОРТ САЙТА ИЗ ZIP + РАСПАКОВКА IPA ===
+function openSiteZipPicker() {
+  if (hasNative()) sendNative({ action: 'pickSiteZip' });
+  else showAlert('ZIP-сайт', 'Импорт сайта из .ZIP работает внутри iOS приложения.');
+}
+
+function onSiteZipExtractedB64(b64) {
+  try {
+    const res = decodeB64Json(b64);
+    if (res.error) return showAlert('Ошибка ZIP', res.error);
+    const p = {
+      id: 'p_' + Date.now(),
+      appName: res.appName || 'ZipProject',
+      bundleId: res.bundleId || ('com.tigran.zip.' + Math.floor(Math.random() * 900 + 100)),
+      iconBase64: res.iconBase64 || null,
+      iconPath: res.iconPath || 'icon/AppIcon.png',
+      folders: res.folders || ['icon'],
+      pip: [],
+      files: res.files || []
+    };
+    ensureProjectStructure(p);
+    upsertProject(p);
+    renderSavedProjects();
+    openWorkspace(p);
+    const skipNote = res.skipped ? `<br>Пропущено крупных/бинарных файлов: ${res.skipped}` : '';
+    showAlert('Сайт загружен', `Проект <b>${p.appName}</b> создан.<br>Файлов: ${p.files.length}, папок: ${p.folders.length}${skipNote}`);
+  } catch (e) {
+    showAlert('Ошибка', 'Сбой импорта ZIP: ' + e.message);
+  }
+}
+
 function openNativeIPAPicker() {
   if (hasNative()) sendNative({ action: 'pickIPA' });
   else document.getElementById('ipaExtractInput').click();
@@ -924,6 +1187,7 @@ function onIPAExtractedB64(b64) {
   }
 }
 
+// === СБОРКА IPA ===
 function buildOfflineIPA() {
   if (!currentProject) return;
   ensureProjectStructure(currentProject);
