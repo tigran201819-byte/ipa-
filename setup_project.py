@@ -37,10 +37,12 @@ with open("Assets.xcassets/AppIcon.appiconset/Contents.json", "w") as f:
 with open("Assets.xcassets/Contents.json", "w") as f:
     json.dump({"info": {"author": "xcode", "version": 1}}, f, indent=2)
 
-swift_code = '''import UIKit
+swift_code = r'''import UIKit
 import WebKit
 import Compression
 import UniformTypeIdentifiers
+import Network
+import CryptoKit
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -54,24 +56,120 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+class LocalPreviewServer {
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "ipa.studio.http")
+    var rootDir: URL?
+    var port: UInt16 = 0
+
+    func start(rootDir: URL, completion: @escaping (UInt16) -> Void) {
+        self.rootDir = rootDir
+        if self.listener != nil && self.port > 0 {
+            completion(self.port)
+            return
+        }
+        do {
+            let l = try NWListener(using: .tcp, on: .any)
+            self.listener = l
+            var done = false
+            l.stateUpdateHandler = { state in
+                if case .ready = state, !done {
+                    done = true
+                    self.port = l.port?.rawValue ?? 0
+                    completion(self.port)
+                }
+            }
+            l.newConnectionHandler = { [weak self] conn in
+                self?.handle(conn)
+            }
+            l.start(queue: queue)
+        } catch {
+            completion(0)
+        }
+    }
+
+    private func handle(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
+            guard let self = self, let root = self.rootDir else {
+                conn.cancel()
+                return
+            }
+            var reqPath = "/index.html"
+            if let d = data, let str = String(data: d, encoding: .utf8),
+               let firstLine = str.components(separatedBy: "\r\n").first {
+                let parts = firstLine.components(separatedBy: " ")
+                if parts.count >= 2 { reqPath = parts[1] }
+            }
+            if let qIdx = reqPath.firstIndex(of: "?") {
+                reqPath = String(reqPath[..<qIdx])
+            }
+            reqPath = reqPath.removingPercentEncoding ?? reqPath
+            if reqPath == "/" || reqPath.isEmpty { reqPath = "/index.html" }
+            let cleanRel = reqPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).replacingOccurrences(of: "..", with: "")
+            let fileURL = root.appendingPathComponent(cleanRel)
+
+            var body = Data()
+            var status = "200 OK"
+            var mime = self.mimeType(for: cleanRel)
+
+            if let fileData = try? Data(contentsOf: fileURL) {
+                body = fileData
+            } else {
+                status = "404 Not Found"
+                mime = "text/plain; charset=utf-8"
+                body = Data("Not Found: \(cleanRel)".utf8)
+            }
+
+            let header = "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+            var resp = Data(header.utf8)
+            resp.append(body)
+            conn.send(content: resp, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
+        }
+    }
+
+    private func mimeType(for path: String) -> String {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "json": return "application/json; charset=utf-8"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "svg": return "image/svg+xml"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        default: return "text/plain; charset=utf-8"
+        }
+    }
+}
+
 class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPickerDelegate {
     var webView: WKWebView!
+    let previewServer = LocalPreviewServer()
+    var pickerMode = "ipa"
+    var bgTask: UIBackgroundTaskIdentifier = .invalid
+    var isLightTheme = UserDefaults.standard.bool(forKey: "ipa_studio_light_theme")
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .lightContent
+        return isLightTheme ? .darkContent : .lightContent
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        let bg = isLightTheme ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1.0) : .black
+        view.backgroundColor = bg
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        config.allowsInlineMediaPlayback = true
         config.userContentController.add(self, name: "nativeBuilder")
 
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        webView.backgroundColor = .black
+        webView.backgroundColor = bg
         webView.isOpaque = false
         view.addSubview(webView)
 
@@ -81,79 +179,401 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         }
     }
 
+    func callJS(_ fn: String, b64Obj: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: b64Obj, options: []) else { return }
+        let b64 = data.base64EncodedString()
+        DispatchQueue.main.async {
+            self.webView.evaluateJavaScript("\(fn)('\(b64)')")
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "nativeBuilder",
               let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
 
-        if action == "buildIPA" {
+        switch action {
+        case "setTheme":
+            let light = (payload["theme"] as? String) == "light"
+            UserDefaults.standard.set(light, forKey: "ipa_studio_light_theme")
+            DispatchQueue.main.async {
+                self.isLightTheme = light
+                let bg = light ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1.0) : .black
+                UIView.animate(withDuration: 0.35) {
+                    self.view.backgroundColor = bg
+                    self.webView.backgroundColor = bg
+                }
+                self.setNeedsStatusBarAppearanceUpdate()
+            }
+
+        case "getInitState":
+            let theme = UserDefaults.standard.bool(forKey: "ipa_studio_light_theme") ? "light" : "dark"
+            let autoSync = UserDefaults.standard.bool(forKey: "ipa_icloud_auto")
+            let hasCloud = self.resolveCloudSyncURL() != nil
+            self.callJS("onNativeInitState", b64Obj: [
+                "theme": theme,
+                "autoSync": autoSync,
+                "cloudConnected": hasCloud
+            ])
+
+        case "startPreview":
+            let files = (payload["files"] as? [[String: Any]]) ?? []
+            let browser = (payload["browser"] as? String) ?? "none"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let previewDir = FileManager.default.temporaryDirectory.appendingPathComponent("ipa_live_preview")
+                try? FileManager.default.removeItem(at: previewDir)
+                try? FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
+
+                let hook = """
+                <script>(function(){const l=console.log;console.log=function(...a){l.apply(console,a);try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'log',text:a.map(String).join(' ')},'*');}catch(e){}};window.onerror=function(m,u,ln){try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'error',text:m+' (стр. '+ln+')'},'*');}catch(e){}};})();</script>
+                """
+
+                for f in files {
+                    guard let relPath = f["path"] as? String, let content = f["content"] as? String else { continue }
+                    let target = previewDir.appendingPathComponent(relPath)
+                    try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
+                        let rawB64 = String(content[comma.upperBound...])
+                        if let imgData = Data(base64Encoded: rawB64) {
+                            try? imgData.write(to: target)
+                            continue
+                        }
+                    }
+                    var outText = content
+                    if relPath.lowercased() == "index.html" {
+                        if outText.contains("<head>") {
+                            outText = outText.replacingOccurrences(of: "<head>", with: "<head>" + hook)
+                        } else {
+                            outText = hook + outText
+                        }
+                    }
+                    try? outText.write(to: target, atomically: true, encoding: .utf8)
+                }
+
+                self.previewServer.start(rootDir: previewDir) { port in
+                    let urlStr = "http://127.0.0.1:\(port)/index.html?t=\(Int(Date().timeIntervalSince1970 * 1000))"
+                    DispatchQueue.main.async {
+                        if browser == "none" {
+                            self.callJS("onPreviewReady", b64Obj: ["url": urlStr])
+                        } else {
+                            self.openInBrowser(urlStr: urlStr, browser: browser)
+                        }
+                    }
+                }
+            }
+
+        case "buildIPA":
             let appName = (payload["appName"] as? String) ?? "CustomApp"
             let bundleId = (payload["bundleId"] as? String) ?? "com.custom.app"
             let files = (payload["files"] as? [[String: Any]]) ?? []
             let iconB64 = payload["iconBase64"] as? String
+            let iconPath = (payload["iconPath"] as? String) ?? "icon/AppIcon.png"
 
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    let ipaURL = try self.assembleIPAOnDevice(appName: appName, bundleId: bundleId, files: files, iconB64: iconB64)
+                    let ipaURL = try self.assembleIPAOnDevice(appName: appName, bundleId: bundleId, files: files, iconB64: iconB64, iconPath: iconPath)
                     DispatchQueue.main.async {
-                        self.webView.evaluateJavaScript("onNativeBuildSuccess('\\(ipaURL.lastPathComponent)')")
+                        self.webView.evaluateJavaScript("onNativeBuildSuccess('\(ipaURL.lastPathComponent)')")
                         self.shareFile(url: ipaURL)
                     }
                 } catch {
                     let msg = error.localizedDescription.replacingOccurrences(of: "'", with: "")
                     DispatchQueue.main.async {
-                        self.webView.evaluateJavaScript("onNativeBuildError('\\(msg)')")
+                        self.webView.evaluateJavaScript("onNativeBuildError('\(msg)')")
                     }
                 }
             }
-        } else if action == "exportProject" {
-            let filename = (payload["filename"] as? String) ?? "project.ipaproj"
-            let jsonString = (payload["data"] as? String) ?? "{}"
-            let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let fileURL = docsDir.appendingPathComponent(filename)
-            try? jsonString.write(to: fileURL, atomically: true, encoding: .utf8)
-            DispatchQueue.main.async {
-                self.shareFile(url: fileURL)
-            }
-        } else if action == "pickIPA" {
+
+        case "pickIPA":
+            self.pickerMode = "ipa"
             DispatchQueue.main.async {
                 let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .archive, .item], asCopy: true)
                 picker.delegate = self
-                picker.allowsMultipleSelection = false
                 self.present(picker, animated: true)
             }
-        } else if action == "parseIPA" {
-            guard let b64 = payload["data"] as? String,
-                  let ipaData = Data(base64Encoded: b64) else {
-                self.sendExtractResult(["error": "Не удалось декодировать файл .ipa."])
-                return
-            }
+
+        case "exportAllZip":
+            let jsonStr = (payload["data"] as? String) ?? "[]"
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = self.extractIPA(data: ipaData)
-                self.sendExtractResult(result)
+                do {
+                    let zipURL = try self.createAllProjectsBackupZip(projectsJSON: jsonStr)
+                    DispatchQueue.main.async {
+                        self.callJS("onBackupExportDone", b64Obj: ["filename": zipURL.lastPathComponent])
+                        self.shareFile(url: zipURL)
+                    }
+                } catch {
+                    self.callJS("onBackupExportDone", b64Obj: ["error": error.localizedDescription])
+                }
+            }
+
+        case "importAllZip":
+            self.pickerMode = "backupZip"
+            DispatchQueue.main.async {
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip, .archive, .data, .item], asCopy: true)
+                picker.delegate = self
+                self.present(picker, animated: true)
+            }
+
+        case "connectICloudFolder":
+            self.pickerMode = "icloudFolder"
+            DispatchQueue.main.async {
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+                picker.delegate = self
+                self.present(picker, animated: true)
+            }
+
+        case "setICloudAuto":
+            let enabled = (payload["enabled"] as? Bool) ?? false
+            UserDefaults.standard.set(enabled, forKey: "ipa_icloud_auto")
+
+        case "cloudSyncNow":
+            let localJSON = (payload["data"] as? String) ?? "[]"
+            let pushOnly = (payload["pushOnly"] as? Bool) ?? false
+            DispatchQueue.global(qos: .userInitiated).async {
+                let res = self.performCloudSync(localJSON: localJSON, pushOnly: pushOnly)
+                self.callJS("onCloudSyncResult", b64Obj: res)
+            }
+
+        case "encryptCode":
+            let text = (payload["text"] as? String) ?? ""
+            let password = (payload["password"] as? String) ?? "ipa_key"
+            let mode = (payload["mode"] as? String) ?? "bits"
+            if let out = self.encryptAES(text: text, password: password.isEmpty ? "ipa_key" : password, binaryBits: mode == "bits") {
+                self.callJS("onCryptoResult", b64Obj: ["ok": true, "mode": "encrypt", "text": out])
+            } else {
+                self.callJS("onCryptoResult", b64Obj: ["ok": false, "error": "Не удалось зашифровать код."])
+            }
+
+        case "decryptCode":
+            let text = (payload["text"] as? String) ?? ""
+            let password = (payload["password"] as? String) ?? "ipa_key"
+            if let out = self.decryptAES(text: text, password: password.isEmpty ? "ipa_key" : password) {
+                self.callJS("onCryptoResult", b64Obj: ["ok": true, "mode": "decrypt", "text": out])
+            } else {
+                self.callJS("onCryptoResult", b64Obj: ["ok": false, "error": "Неверный пароль или файл не зашифрован этим методом."])
+            }
+
+        default:
+            break
+        }
+    }
+
+    func openInBrowser(urlStr: String, browser: String) {
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+        }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "LocalPreview") {
+            UIApplication.shared.endBackgroundTask(self.bgTask)
+            self.bgTask = .invalid
+        }
+
+        let fallback = URL(string: urlStr)!
+        var targetURL = fallback
+
+        if browser == "brave", let enc = urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let u = URL(string: "brave://open-url?url=\(enc)"), UIApplication.shared.canOpenURL(u) {
+            targetURL = u
+        } else if browser == "chrome" {
+            let chromeStr = urlStr.replacingOccurrences(of: "http://", with: "googlechrome://")
+            if let u = URL(string: chromeStr), UIApplication.shared.canOpenURL(u) {
+                targetURL = u
             }
         }
+        UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let fileURL = urls.first else { return }
+
+        if pickerMode == "icloudFolder" {
+            let accessed = fileURL.startAccessingSecurityScopedResource()
+            defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+            if let bookmark = try? fileURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                UserDefaults.standard.set(bookmark, forKey: "ipa_icloud_folder_bm")
+                UserDefaults.standard.set(true, forKey: "ipa_icloud_auto")
+                self.callJS("onCloudConnected", b64Obj: ["ok": true, "folder": fileURL.lastPathComponent])
+            } else {
+                self.callJS("onCloudConnected", b64Obj: ["ok": false, "error": "Не удалось сохранить доступ к папке."])
+            }
+            return
+        }
+
+        if pickerMode == "backupZip" {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let accessed = fileURL.startAccessingSecurityScopedResource()
+                defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+                guard let zipData = try? Data(contentsOf: fileURL) else {
+                    self.callJS("onBackupImportDone", b64Obj: ["error": "Нет доступа к ZIP-файлу."])
+                    return
+                }
+                let entries = PureSwiftZip.unzipEntries(data: zipData)
+                if let manifest = entries.first(where: { $0.name.hasSuffix("backup_manifest.json") }),
+                   let jsonStr = String(data: manifest.data, encoding: .utf8) {
+                    self.callJS("onBackupImportDone", b64Obj: ["ok": true, "data": jsonStr])
+                } else {
+                    self.callJS("onBackupImportDone", b64Obj: ["error": "Это не бэкап IPA Студии (нет backup_manifest.json)."])
+                }
+            }
+            return
+        }
+
         DispatchQueue.global(qos: .userInitiated).async {
+            let accessed = fileURL.startAccessingSecurityScopedResource()
+            defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
             if let ipaData = try? Data(contentsOf: fileURL) {
                 let result = self.extractIPA(data: ipaData)
-                self.sendExtractResult(result)
+                self.callJS("onIPAExtractedB64", b64Obj: result)
             } else {
-                self.sendExtractResult(["error": "Нет доступа к файлу. Включи Fix File Picker в настройках LiveContainer."])
+                self.callJS("onIPAExtractedB64", b64Obj: ["error": "Нет доступа к файлу. Включи Fix File Picker в настройках LiveContainer."])
             }
         }
     }
 
-    func sendExtractResult(_ result: [String: Any]) {
-        if let jsonData = try? JSONSerialization.data(withJSONObject: result, options: []) {
-            let b64 = jsonData.base64EncodedString()
-            DispatchQueue.main.async {
-                self.webView.evaluateJavaScript("onIPAExtractedB64('\\(b64)')")
+    func resolveCloudSyncURL() -> (url: URL, scoped: Bool)? {
+        if let ubiquity = FileManager.default.url(forUbiquityContainerIdentifier: nil) {
+            let docs = ubiquity.appendingPathComponent("Documents")
+            try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            return (docs.appendingPathComponent("ipa_studio_cloud.json"), false)
+        }
+        if let bm = UserDefaults.standard.data(forKey: "ipa_icloud_folder_bm") {
+            var stale = false
+            if let folder = try? URL(resolvingBookmarkData: bm, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                return (folder.appendingPathComponent("ipa_studio_cloud.json"), true)
             }
         }
+        return nil
+    }
+
+    func performCloudSync(localJSON: String, pushOnly: Bool) -> [String: Any] {
+        guard let target = resolveCloudSyncURL() else {
+            return ["ok": false, "needConnect": true, "error": "Папка iCloud не подключена. Нажми «Подключить iCloud» в Настройках."]
+        }
+        let parentDir = target.url.deletingLastPathComponent()
+        let accessed = target.scoped ? parentDir.startAccessingSecurityScopedResource() : false
+        defer { if accessed { parentDir.stopAccessingSecurityScopedResource() } }
+
+        let localArr = (try? JSONSerialization.jsonObject(with: Data(localJSON.utf8))) as? [[String: Any]] ?? []
+        var mergedMap: [String: [String: Any]] = [:]
+
+        if !pushOnly, let cloudData = try? Data(contentsOf: target.url),
+           let cloudArr = (try? JSONSerialization.jsonObject(with: cloudData)) as? [[String: Any]] {
+            for p in cloudArr {
+                if let id = p["id"] as? String { mergedMap[id] = p }
+            }
+        }
+
+        for p in localArr {
+            if let id = p["id"] as? String {
+                if let existing = mergedMap[id] {
+                    let tNew = (p["updatedAt"] as? Double) ?? 0
+                    let tOld = (existing["updatedAt"] as? Double) ?? 0
+                    if tNew >= tOld { mergedMap[id] = p }
+                } else {
+                    mergedMap[id] = p
+                }
+            }
+        }
+
+        let mergedArr = Array(mergedMap.values).sorted {
+            (($0["updatedAt"] as? Double) ?? 0) > (($1["updatedAt"] as? Double) ?? 0)
+        }
+
+        guard let outData = try? JSONSerialization.data(withJSONObject: mergedArr, options: []) else {
+            return ["ok": false, "error": "Ошибка сериализации данных."]
+        }
+
+        do {
+            try outData.write(to: target.url, options: .atomic)
+            return [
+                "ok": true,
+                "count": mergedArr.count,
+                "data": String(data: outData, encoding: .utf8) ?? "[]"
+            ]
+        } catch {
+            return ["ok": false, "error": "Ошибка записи в iCloud: \(error.localizedDescription)"]
+        }
+    }
+
+    func createAllProjectsBackupZip(projectsJSON: String) throws -> URL {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ipa_backup_\(UUID().uuidString)")
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        try projectsJSON.write(to: workDir.appendingPathComponent("backup_manifest.json"), atomically: true, encoding: .utf8)
+
+        if let arr = (try? JSONSerialization.jsonObject(with: Data(projectsJSON.utf8))) as? [[String: Any]] {
+            for p in arr {
+                let rawName = (p["appName"] as? String) ?? "Project"
+                let safeName = rawName.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+                let projDir = workDir.appendingPathComponent("projects/\(safeName.isEmpty ? "App" : safeName)")
+                try? fm.createDirectory(at: projDir, withIntermediateDirectories: true)
+                if let files = p["files"] as? [[String: Any]] {
+                    for f in files {
+                        guard let rel = f["path"] as? String, let content = f["content"] as? String else { continue }
+                        let fURL = projDir.appendingPathComponent(rel)
+                        try? fm.createDirectory(at: fURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
+                            if let d = Data(base64Encoded: String(content[comma.upperBound...])) {
+                                try? d.write(to: fURL)
+                                continue
+                            }
+                        }
+                        try? content.write(to: fURL, atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+
+        let df = DateFormatter()
+        df.dateFormat = "dd.MM.yyyy"
+        let zipName = "\(df.string(from: Date())).zip"
+        let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let outZip = docsDir.appendingPathComponent(zipName)
+        try? fm.removeItem(at: outZip)
+        try PureSwiftZip.zipDirectory(sourceDir: workDir, destZip: outZip, execRelPath: "")
+        return outZip
+    }
+
+    func encryptAES(text: String, password: String, binaryBits: Bool) -> String? {
+        let key = SymmetricKey(data: SHA256.hash(data: Data(password.utf8)))
+        guard let sealed = try? AES.GCM.seal(Data(text.utf8), using: key),
+              let combined = sealed.combined else { return nil }
+        if binaryBits {
+            let bits = combined.map { byte -> String in
+                let s = String(byte, radix: 2)
+                return String(repeating: "0", count: max(0, 8 - s.count)) + s
+            }.joined(separator: " ")
+            return "/*IPABIN-BITS-AES256*/\n" + bits
+        } else {
+            return "/*IPABIN-AES256*/\n" + combined.base64EncodedString()
+        }
+    }
+
+    func decryptAES(text: String, password: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rawData: Data?
+        if trimmed.hasPrefix("/*IPABIN-BITS-AES256*/") {
+            let body = trimmed.replacingOccurrences(of: "/*IPABIN-BITS-AES256*/", with: "")
+            let bitsOnly = body.filter { $0 == "0" || $0 == "1" }
+            guard bitsOnly.count >= 8 && bitsOnly.count % 8 == 0 else { return nil }
+            var bytes: [UInt8] = []
+            var idx = bitsOnly.startIndex
+            while idx < bitsOnly.endIndex {
+                let next = bitsOnly.index(idx, offsetBy: 8)
+                if let b = UInt8(bitsOnly[idx..<next], radix: 2) { bytes.append(b) }
+                idx = next
+            }
+            rawData = Data(bytes)
+        } else if trimmed.hasPrefix("/*IPABIN-AES256*/") {
+            let body = trimmed.replacingOccurrences(of: "/*IPABIN-AES256*/", with: "").replacingOccurrences(of: "\n", with: "").trimmingCharacters(in: .whitespaces)
+            rawData = Data(base64Encoded: body)
+        }
+        guard let d = rawData else { return nil }
+        let key = SymmetricKey(data: SHA256.hash(data: Data(password.utf8)))
+        guard let box = try? AES.GCM.SealedBox(combined: d),
+              let opened = try? AES.GCM.open(box, using: key) else { return nil }
+        return String(data: opened, encoding: .utf8)
     }
 
     func shareFile(url: URL) {
@@ -194,7 +614,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
 
         let entries = PureSwiftZip.unzipEntries(data: data)
         if entries.isEmpty {
-            return ["error": "Не удалось распаковать архив IPA. Возможно, это не ZIP/IPA или файл повреждён."]
+            return ["error": "Не удалось распаковать архив IPA."]
         }
 
         let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "lua", "swift", "c", "cpp", "h"]
@@ -202,12 +622,10 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         for entry in entries {
             let name = entry.name
             if name.hasSuffix("/") { continue }
-
             if name.contains("SC_Info/") || name.hasSuffix(".sinf") || name.hasSuffix(".supf") {
                 hasDRM = true
                 continue
             }
-
             let fileName = (name as NSString).lastPathComponent
             let ext = (fileName as NSString).pathExtension.lowercased()
 
@@ -231,9 +649,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
                     let resized = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format).image { _ in
                         img.draw(in: CGRect(x: 0, y: 0, width: 256, height: 256))
                     }
-                    if let png = resized.pngData() {
-                        foundIconB64 = png.base64EncodedString()
-                    }
+                    if let png = resized.pngData() { foundIconB64 = png.base64EncodedString() }
                 }
                 continue
             }
@@ -242,7 +658,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
                 continue
             }
 
-            if textExts.contains(ext) && extractedFiles.count < 25 && entry.data.count <= 262144 {
+            if textExts.contains(ext) && extractedFiles.count < 30 && entry.data.count <= 262144 {
                 if let text = String(data: entry.data, encoding: .utf8) {
                     var cleanPath = fileName
                     if let range = name.range(of: "app_code/") {
@@ -251,22 +667,19 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
                         cleanPath = String(name[range.upperBound...])
                     }
                     extractedFiles.append(["path": cleanPath, "lang": ext, "content": text])
-                } else {
-                    warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка")
                 }
             }
         }
 
         if hasDRM {
-            warnings.insert("Обнаружена защита FairPlay DRM (из App Store): бинарный код зашифрован.", at: 0)
+            warnings.insert("Обнаружена защита FairPlay DRM (из App Store).", at: 0)
         }
-
         if extractedFiles.isEmpty {
-            warnings.append("Открытый код (HTML/JS/Python) в этом IPA не найден — приложение скомпилировано в бинарный код.")
+            warnings.append("Открытый код (HTML/JS/Python) в этом IPA не найден.")
             extractedFiles.append([
                 "path": "index.html",
                 "lang": "html",
-                "content": "<!DOCTYPE html>\\n<html lang=\\"ru\\"><head><meta charset=\\"UTF-8\\"></head><body style=\\"background:#000;color:#fff;font-family:-apple-system,sans-serif;padding:24px\\"><h2>\\(foundAppName)</h2><p>Открытый код внутри IPA не найден.</p></body></html>"
+                "content": "<!DOCTYPE html>\n<html lang=\"ru\"><head><meta charset=\"UTF-8\"></head><body style=\"background:#000;color:#fff;font-family:-apple-system,sans-serif;padding:24px\"><h2>\(foundAppName)</h2><p>Открытый код внутри IPA не найден.</p></body></html>"
             ])
         }
 
@@ -279,9 +692,9 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         ]
     }
 
-    func assembleIPAOnDevice(appName: String, bundleId: String, files: [[String: Any]], iconB64: String?) throws -> URL {
+    func assembleIPAOnDevice(appName: String, bundleId: String, files: [[String: Any]], iconB64: String?, iconPath: String) throws -> URL {
         let fm = FileManager.default
-        let workDir = fm.temporaryDirectory.appendingPathComponent("ipa_work_\\(UUID().uuidString)")
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ipa_work_\(UUID().uuidString)")
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: workDir) }
 
@@ -289,7 +702,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         let payloadDir = workDir.appendingPathComponent("Payload")
         let cleanFolderName = appName.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
         let finalAppName = cleanFolderName.isEmpty ? "CustomApp" : cleanFolderName
-        let targetAppURL = payloadDir.appendingPathComponent("\\(finalAppName).app")
+        let targetAppURL = payloadDir.appendingPathComponent("\(finalAppName).app")
         try fm.createDirectory(at: targetAppURL, withIntermediateDirectories: true)
 
         var oldExecName = ""
@@ -328,7 +741,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             try content.write(to: fileURL, atomically: true, encoding: .utf8)
         }
 
-        let projectIconURL = codeDir.appendingPathComponent("icon/AppIcon.png")
+        let projectIconURL = codeDir.appendingPathComponent(iconPath)
         let sourceImg: UIImage
         if let fileData = try? Data(contentsOf: projectIconURL), let img = UIImage(data: fileData) {
             sourceImg = img
@@ -379,6 +792,10 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             "LSRequiresIPhoneOS": true,
             "UIFileSharingEnabled": true,
             "LSSupportsOpeningDocumentsInPlace": true,
+            "NSAppTransportSecurity": [
+                "NSAllowsArbitraryLoads": true,
+                "NSAllowsLocalNetworking": true
+            ],
             "UIUserInterfaceStyle": "Dark",
             "UILaunchScreen": [String: Any](),
             "CFBundleIconFile": "AppIcon60x60",
@@ -396,10 +813,10 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         try newPlistData.write(to: plistURL)
 
         let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let outIPA = docsDir.appendingPathComponent("\\(finalAppName).ipa")
+        let outIPA = docsDir.appendingPathComponent("\(finalAppName).ipa")
         try? fm.removeItem(at: outIPA)
 
-        let execRelPath = "Payload/\\(finalAppName).app/\\(finalAppName)"
+        let execRelPath = "Payload/\(finalAppName).app/\(finalAppName)"
         try PureSwiftZip.zipDirectory(sourceDir: workDir, destZip: outIPA, execRelPath: execRelPath)
         return outIPA
     }
@@ -498,7 +915,7 @@ class PureSwiftZip {
             let fileData = try Data(contentsOf: fileURL)
             let crc = crc32(data: fileData)
             let localOffset = UInt32(archiveData.count)
-            let perms: UInt32 = (relPath == execRelPath) ? 0x81ed0000 : 0x81a40000
+            let perms: UInt32 = (relPath == execRelPath && !execRelPath.isEmpty) ? 0x81ed0000 : 0x81a40000
 
             var localHeader = Data()
             localHeader.appendUInt32(0x04034b50)
@@ -640,8 +1057,21 @@ info_plist = f'''<?xml version="1.0" encoding="UTF-8"?>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
-    <key>UIUserInterfaceStyle</key>
-    <string>Dark</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Локальный сервер для быстрого предпросмотра и открытия проекта в браузере.</string>
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>brave</string>
+        <string>googlechrome</string>
+        <string>googlechromes</string>
+    </array>
     <key>UILaunchScreen</key>
     <dict/>
 </dict>
