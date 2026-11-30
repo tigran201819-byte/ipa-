@@ -43,6 +43,7 @@ import Compression
 import UniformTypeIdentifiers
 import Network
 import CryptoKit
+import Darwin
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -56,46 +57,118 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+class NativePreviewController: UIViewController, WKScriptMessageHandler {
+    let url: URL
+    var webView: WKWebView!
+
+    init(url: URL) {
+        self.url = url
+        super.init(nibName: nil, bundle: nil)
+        self.modalPresentationStyle = .fullScreen
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.userContentController.add(self, name: "nativeBuilder")
+
+        webView = WKWebView(frame: view.bounds, configuration: config)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.backgroundColor = .black
+        webView.isOpaque = false
+        view.addSubview(webView)
+        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15))
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setTitle("✕ Закрыть", for: .normal)
+        closeBtn.setTitleColor(.white, for: .normal)
+        closeBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        closeBtn.backgroundColor = UIColor(white: 0.12, alpha: 0.85)
+        closeBtn.layer.cornerRadius = 16
+        closeBtn.layer.borderWidth = 1
+        closeBtn.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.addTarget(self, action: #selector(closeSelf), for: .touchUpInside)
+        view.addSubview(closeBtn)
+
+        NSLayoutConstraint.activate([
+            closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            closeBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            closeBtn.heightAnchor.constraint(equalToConstant: 32),
+            closeBtn.widthAnchor.constraint(equalToConstant: 96)
+        ])
+    }
+
+    @objc func closeSelf() {
+        dismiss(animated: true)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let body = message.body as? [String: Any], (body["action"] as? String) == "haptic" {
+            DispatchQueue.main.async {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+        }
+    }
+}
+
 class LocalPreviewServer {
     private var listener: NWListener?
-    private let queue = DispatchQueue(label: "ipa.studio.http")
-    var rootDir: URL?
+    private let queue = DispatchQueue(label: "ipa.studio.ramhttp", qos: .userInteractive)
+    private var ramFiles: [String: (data: Data, mime: String)] = [:]
     var port: UInt16 = 0
 
-    func start(rootDir: URL, completion: @escaping (UInt16) -> Void) {
-        self.rootDir = rootDir
-        if self.listener != nil && self.port > 0 {
-            completion(self.port)
-            return
-        }
-        do {
-            let l = try NWListener(using: .tcp, on: .any)
-            self.listener = l
-            var done = false
-            l.stateUpdateHandler = { state in
-                if case .ready = state, !done {
-                    done = true
-                    self.port = l.port?.rawValue ?? 0
-                    completion(self.port)
+    func ensureStarted(completion: @escaping (UInt16) -> Void) {
+        queue.async {
+            if self.listener != nil && self.port > 0 {
+                completion(self.port)
+                return
+            }
+            do {
+                let l = try NWListener(using: .tcp, on: .any)
+                self.listener = l
+                var fired = false
+                l.stateUpdateHandler = { state in
+                    if case .ready = state, !fired {
+                        fired = true
+                        self.port = l.port?.rawValue ?? 0
+                        completion(self.port)
+                    }
                 }
+                l.newConnectionHandler = { [weak self] conn in
+                    self?.handle(conn)
+                }
+                l.start(queue: self.queue)
+            } catch {
+                completion(0)
             }
-            l.newConnectionHandler = { [weak self] conn in
-                self?.handle(conn)
+        }
+    }
+
+    func updateRAM(files: [String: (data: Data, mime: String)], completion: @escaping (UInt16) -> Void) {
+        queue.async {
+            self.ramFiles = files
+            if self.listener != nil && self.port > 0 {
+                completion(self.port)
+            } else {
+                self.ensureStarted(completion: completion)
             }
-            l.start(queue: queue)
-        } catch {
-            completion(0)
         }
     }
 
     private func handle(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
-            guard let self = self, let root = self.rootDir else {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] data, _, _, _ in
+            guard let self = self else {
                 conn.cancel()
                 return
             }
-            var reqPath = "/index.html"
+            var reqPath = "index.html"
             if let d = data, let str = String(data: d, encoding: .utf8),
                let firstLine = str.components(separatedBy: "\r\n").first {
                 let parts = firstLine.components(separatedBy: " ")
@@ -105,20 +178,21 @@ class LocalPreviewServer {
                 reqPath = String(reqPath[..<qIdx])
             }
             reqPath = reqPath.removingPercentEncoding ?? reqPath
-            if reqPath == "/" || reqPath.isEmpty { reqPath = "/index.html" }
-            let cleanRel = reqPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).replacingOccurrences(of: "..", with: "")
-            let fileURL = root.appendingPathComponent(cleanRel)
+            let cleanRel = reqPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let key = cleanRel.isEmpty ? "index.html" : cleanRel
 
-            var body = Data()
-            var status = "200 OK"
-            var mime = self.mimeType(for: cleanRel)
+            let body: Data
+            let status: String
+            let mime: String
 
-            if let fileData = try? Data(contentsOf: fileURL) {
-                body = fileData
+            if let entry = self.ramFiles[key] ?? self.ramFiles[key.lowercased()] {
+                body = entry.data
+                mime = entry.mime
+                status = "200 OK"
             } else {
-                status = "404 Not Found"
+                body = Data("Not Found: \(key)".utf8)
                 mime = "text/plain; charset=utf-8"
-                body = Data("Not Found: \(cleanRel)".utf8)
+                status = "404 Not Found"
             }
 
             let header = "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
@@ -130,7 +204,7 @@ class LocalPreviewServer {
         }
     }
 
-    private func mimeType(for path: String) -> String {
+    static func mimeType(for path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
         case "html", "htm": return "text/html; charset=utf-8"
         case "js", "mjs": return "application/javascript; charset=utf-8"
@@ -143,6 +217,29 @@ class LocalPreviewServer {
         case "webp": return "image/webp"
         default: return "text/plain; charset=utf-8"
         }
+    }
+
+    static func getWiFiIP() -> String? {
+        var address: String?
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(ptr.pointee.ifa_flags)
+            let addr = ptr.pointee.ifa_addr.pointee
+            if (flags & (IFF_UP | IFF_RUNNING | IFF_LOOPBACK)) == (IFF_UP | IFF_RUNNING),
+               addr.sa_family == UInt8(AF_INET) {
+                let name = String(cString: ptr.pointee.ifa_name)
+                if name == "en0" {
+                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(ptr.pointee.ifa_addr, socklen_t(addr.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        address = String(cString: hostname)
+                        break
+                    }
+                }
+            }
+        }
+        return address
     }
 }
 
@@ -159,6 +256,8 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        previewServer.ensureStarted { _ in }
+
         let bg = isLightTheme ? UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1.0) : .black
         view.backgroundColor = bg
 
@@ -187,12 +286,74 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         }
     }
 
+    func buildPreviewRAM(files: [[String: Any]]) -> [String: (data: Data, mime: String)] {
+        var ram: [String: (data: Data, mime: String)] = [:]
+        var indexHTML = ""
+        var extraCSS: [String] = []
+        var extraJS: [String] = []
+
+        for f in files {
+            guard let relPath = f["path"] as? String, let content = f["content"] as? String else { continue }
+            if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
+                let rawB64 = String(content[comma.upperBound...])
+                if let imgData = Data(base64Encoded: rawB64) {
+                    ram[relPath] = (imgData, LocalPreviewServer.mimeType(for: relPath))
+                }
+                continue
+            }
+            if relPath.lowercased() == "index.html" {
+                indexHTML = content
+            } else {
+                ram[relPath] = (Data(content.utf8), LocalPreviewServer.mimeType(for: relPath))
+                if relPath.lowercased().hasSuffix(".css") { extraCSS.append(relPath) }
+                if relPath.lowercased().hasSuffix(".js") { extraJS.append(relPath) }
+            }
+        }
+
+        let hook = """
+        <script>(function(){
+          window.iOS={vibrate:function(){try{window.webkit.messageHandlers.nativeBuilder.postMessage({action:'haptic'});}catch(e){}}};
+          const l=console.log;
+          console.log=function(...a){l.apply(console,a);try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'log',text:a.map(String).join(' ')},'*');}catch(e){}};
+          window.onerror=function(m,u,ln){try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'error',text:m+' (стр. '+ln+')'},'*');}catch(e){}};
+        })();</script>
+        """
+
+        var autoCSS = ""
+        for c in extraCSS where !indexHTML.contains(c) {
+            autoCSS += "<link rel=\"stylesheet\" href=\"\(c)\">"
+        }
+        var autoJS = ""
+        for j in extraJS where !indexHTML.contains(j) {
+            autoJS += "<script src=\"\(j)\"></script>"
+        }
+
+        if indexHTML.contains("<head>") {
+            indexHTML = indexHTML.replacingOccurrences(of: "<head>", with: "<head>" + hook + autoCSS)
+        } else {
+            indexHTML = hook + autoCSS + indexHTML
+        }
+        if indexHTML.contains("</body>") {
+            indexHTML = indexHTML.replacingOccurrences(of: "</body>", with: autoJS + "</body>")
+        } else {
+            indexHTML += autoJS
+        }
+
+        ram["index.html"] = (Data(indexHTML.utf8), "text/html; charset=utf-8")
+        return ram
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "nativeBuilder",
               let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
 
         switch action {
+        case "haptic":
+            DispatchQueue.main.async {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+
         case "setTheme":
             let light = (payload["theme"] as? String) == "light"
             UserDefaults.standard.set(light, forKey: "ipa_studio_light_theme")
@@ -218,45 +379,22 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
 
         case "startPreview":
             let files = (payload["files"] as? [[String: Any]]) ?? []
-            let browser = (payload["browser"] as? String) ?? "none"
-            DispatchQueue.global(qos: .userInitiated).async {
-                let previewDir = FileManager.default.temporaryDirectory.appendingPathComponent("ipa_live_preview")
-                try? FileManager.default.removeItem(at: previewDir)
-                try? FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
-
-                let hook = """
-                <script>(function(){const l=console.log;console.log=function(...a){l.apply(console,a);try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'log',text:a.map(String).join(' ')},'*');}catch(e){}};window.onerror=function(m,u,ln){try{if(window.parent!==window)parent.postMessage({type:'previewLog',level:'error',text:m+' (стр. '+ln+')'},'*');}catch(e){}};})();</script>
-                """
-
-                for f in files {
-                    guard let relPath = f["path"] as? String, let content = f["content"] as? String else { continue }
-                    let target = previewDir.appendingPathComponent(relPath)
-                    try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
-                        let rawB64 = String(content[comma.upperBound...])
-                        if let imgData = Data(base64Encoded: rawB64) {
-                            try? imgData.write(to: target)
-                            continue
-                        }
-                    }
-                    var outText = content
-                    if relPath.lowercased() == "index.html" {
-                        if outText.contains("<head>") {
-                            outText = outText.replacingOccurrences(of: "<head>", with: "<head>" + hook)
-                        } else {
-                            outText = hook + outText
-                        }
-                    }
-                    try? outText.write(to: target, atomically: true, encoding: .utf8)
-                }
-
-                self.previewServer.start(rootDir: previewDir) { port in
-                    let urlStr = "http://127.0.0.1:\(port)/index.html?t=\(Int(Date().timeIntervalSince1970 * 1000))"
+            let mode = (payload["mode"] as? String) ?? "inline"
+            DispatchQueue.global(qos: .userInteractive).async {
+                let ram = self.buildPreviewRAM(files: files)
+                self.previewServer.updateRAM(files: ram) { port in
+                    let ts = Int(Date().timeIntervalSince1970 * 1000)
+                    let localUrl = "http://127.0.0.1:\(port)/index.html?t=\(ts)"
+                    let wifiIp = LocalPreviewServer.getWiFiIP()
+                    let wifiUrl = wifiIp != nil ? "http://\(wifiIp!):\(port)/index.html" : ""
                     DispatchQueue.main.async {
-                        if browser == "none" {
-                            self.callJS("onPreviewReady", b64Obj: ["url": urlStr])
+                        if mode == "browser" {
+                            self.openDefaultBrowser(urlStr: localUrl)
+                        } else if mode == "native", let u = URL(string: localUrl) {
+                            let vc = NativePreviewController(url: u)
+                            self.present(vc, animated: true)
                         } else {
-                            self.openInBrowser(urlStr: urlStr, browser: browser)
+                            self.callJS("onPreviewReady", b64Obj: ["url": localUrl, "wifiUrl": wifiUrl])
                         }
                     }
                 }
@@ -358,7 +496,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             if let out = self.decryptAES(text: text, password: password.isEmpty ? "ipa_key" : password) {
                 self.callJS("onCryptoResult", b64Obj: ["ok": true, "mode": "decrypt", "text": out])
             } else {
-                self.callJS("onCryptoResult", b64Obj: ["ok": false, "error": "Неверный пароль или файл не зашифрован этим методом."])
+                self.callJS("onCryptoResult", b64Obj: ["ok": false, "error": "Неверный пароль или файл не зашифрован."])
             }
 
         default:
@@ -366,7 +504,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         }
     }
 
-    func openInBrowser(urlStr: String, browser: String) {
+    func openDefaultBrowser(urlStr: String) {
         if bgTask != .invalid {
             UIApplication.shared.endBackgroundTask(bgTask)
         }
@@ -374,20 +512,9 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             UIApplication.shared.endBackgroundTask(self.bgTask)
             self.bgTask = .invalid
         }
-
-        let fallback = URL(string: urlStr)!
-        var targetURL = fallback
-
-        if browser == "brave", let enc = urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let u = URL(string: "brave://open-url?url=\(enc)"), UIApplication.shared.canOpenURL(u) {
-            targetURL = u
-        } else if browser == "chrome" {
-            let chromeStr = urlStr.replacingOccurrences(of: "http://", with: "googlechrome://")
-            if let u = URL(string: chromeStr), UIApplication.shared.canOpenURL(u) {
-                targetURL = u
-            }
+        if let u = URL(string: urlStr) {
+            UIApplication.shared.open(u, options: [:], completionHandler: nil)
         }
-        UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -464,7 +591,6 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             return ["error": "ZIP-архив пустой или повреждён."]
         }
 
-        // Если все файлы внутри одной корневой папки (как в ZIP с GitHub), срезаем её
         var commonPrefix = ""
         let firstComponents = validEntries.map { $0.name.components(separatedBy: "/").first ?? "" }
         if let first = firstComponents.first, !first.isEmpty,
@@ -503,18 +629,12 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             let ext = (fileName as NSString).pathExtension.lowercased()
 
             if textExts.contains(ext) {
-                if files.count >= 80 || entry.data.count > 524288 {
-                    skipped += 1
-                    continue
-                }
+                if files.count >= 80 || entry.data.count > 524288 { skipped += 1; continue }
                 if let text = String(data: entry.data, encoding: .utf8) {
                     files.append(["path": relPath, "lang": ext, "content": text])
                 }
             } else if imgExts.contains(ext) {
-                if imgCount >= 25 || entry.data.count > 1048576 {
-                    skipped += 1
-                    continue
-                }
+                if imgCount >= 25 || entry.data.count > 1048576 { skipped += 1; continue }
                 imgCount += 1
                 let mime = (ext == "jpg" || ext == "jpeg") ? "image/jpeg" : "image/\(ext)"
                 let dataUrl = "data:\(mime);base64,\(entry.data.base64EncodedString())"
@@ -542,7 +662,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         }
 
         if files.isEmpty {
-            return ["error": "В архиве не найдено подходящих веб-файлов (HTML, CSS, JS, Python, картинок)."]
+            return ["error": "В архиве не найдено веб-файлов."]
         }
 
         let cleanName = defaultName.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
@@ -616,11 +736,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
 
         do {
             try outData.write(to: target.url, options: .atomic)
-            return [
-                "ok": true,
-                "count": mergedArr.count,
-                "data": String(data: outData, encoding: .utf8) ?? "[]"
-            ]
+            return ["ok": true, "count": mergedArr.count, "data": String(data: outData, encoding: .utf8) ?? "[]"]
         } catch {
             return ["ok": false, "error": "Ошибка записи в iCloud: \(error.localizedDescription)"]
         }
@@ -745,9 +861,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
         var hasDRM = false
 
         let entries = PureSwiftZip.unzipEntries(data: data)
-        if entries.isEmpty {
-            return ["error": "Не удалось распаковать архив IPA."]
-        }
+        if entries.isEmpty { return ["error": "Не удалось распаковать архив IPA."] }
 
         let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "lua", "swift", "c", "cpp", "h"]
 
@@ -763,12 +877,8 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
 
             if name.hasSuffix(".app/Info.plist") {
                 if let plistDict = try? PropertyListSerialization.propertyList(from: entry.data, options: [], format: nil) as? [String: Any] {
-                    if let dName = plistDict["CFBundleDisplayName"] as? String ?? plistDict["CFBundleName"] as? String {
-                        foundAppName = dName
-                    }
-                    if let bId = plistDict["CFBundleIdentifier"] as? String {
-                        foundBundleId = bId + ".copy"
-                    }
+                    if let dName = plistDict["CFBundleDisplayName"] as? String ?? plistDict["CFBundleName"] as? String { foundAppName = dName }
+                    if let bId = plistDict["CFBundleIdentifier"] as? String { foundBundleId = bId + ".copy" }
                 }
                 continue
             }
@@ -786,26 +896,19 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
                 continue
             }
 
-            if name.contains("_CodeSignature/") || name.contains("Frameworks/") || name.hasSuffix(".mobileprovision") || name.hasSuffix("Assets.car") || name.hasSuffix(".nib") {
-                continue
-            }
+            if name.contains("_CodeSignature/") || name.contains("Frameworks/") || name.hasSuffix(".mobileprovision") || name.hasSuffix("Assets.car") || name.hasSuffix(".nib") { continue }
 
             if textExts.contains(ext) && extractedFiles.count < 30 && entry.data.count <= 262144 {
                 if let text = String(data: entry.data, encoding: .utf8) {
                     var cleanPath = fileName
-                    if let range = name.range(of: "app_code/") {
-                        cleanPath = String(name[range.upperBound...])
-                    } else if let range = name.range(of: ".app/") {
-                        cleanPath = String(name[range.upperBound...])
-                    }
+                    if let range = name.range(of: "app_code/") { cleanPath = String(name[range.upperBound...]) }
+                    else if let range = name.range(of: ".app/") { cleanPath = String(name[range.upperBound...]) }
                     extractedFiles.append(["path": cleanPath, "lang": ext, "content": text])
                 }
             }
         }
 
-        if hasDRM {
-            warnings.insert("Обнаружена защита FairPlay DRM (из App Store).", at: 0)
-        }
+        if hasDRM { warnings.insert("Обнаружена защита FairPlay DRM (из App Store).", at: 0) }
         if extractedFiles.isEmpty {
             warnings.append("Открытый код (HTML/JS/Python) в этом IPA не найден.")
             extractedFiles.append([
@@ -815,13 +918,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
             ])
         }
 
-        return [
-            "appName": foundAppName,
-            "bundleId": foundBundleId,
-            "iconBase64": foundIconB64,
-            "files": extractedFiles,
-            "warnings": warnings
-        ]
+        return ["appName": foundAppName, "bundleId": foundBundleId, "iconBase64": foundIconB64, "files": extractedFiles, "warnings": warnings]
     }
 
     func assembleIPAOnDevice(appName: String, bundleId: String, files: [[String: Any]], iconB64: String?, iconPath: String) throws -> URL {
@@ -902,9 +999,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPi
                 sourceImg.draw(in: CGRect(x: 0, y: 0, width: dim, height: dim))
             }).pngData() {
                 try? pngData.write(to: targetAppURL.appendingPathComponent(fileName))
-                if fileName == "Icon.png" {
-                    try? pngData.write(to: projectIconURL)
-                }
+                if fileName == "Icon.png" { try? pngData.write(to: projectIconURL) }
             }
         }
 
@@ -967,10 +1062,7 @@ class PureSwiftZip {
 
         var eocdOffset = -1
         for i in stride(from: count - 22, through: max(0, count - 65557), by: -1) {
-            if data.readUInt32(at: i) == 0x06054b50 {
-                eocdOffset = i
-                break
-            }
+            if data.readUInt32(at: i) == 0x06054b50 { eocdOffset = i; break }
         }
         if eocdOffset == -1 { return results }
 
@@ -1021,9 +1113,7 @@ class PureSwiftZip {
                 guard let srcPtr = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
                 return compression_decode_buffer(&destBuffer, outSize, srcPtr, data.count, nil, COMPRESSION_ZLIB)
             }
-            if decodedCount > 0 && decodedCount < outSize {
-                return Data(destBuffer.prefix(decodedCount))
-            }
+            if decodedCount > 0 && decodedCount < outSize { return Data(destBuffer.prefix(decodedCount)) }
             outSize *= 4
         }
         return nil
@@ -1197,13 +1287,7 @@ info_plist = f'''<?xml version="1.0" encoding="UTF-8"?>
         <true/>
     </dict>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Локальный сервер для быстрого предпросмотра и открытия проекта в браузере.</string>
-    <key>LSApplicationQueriesSchemes</key>
-    <array>
-        <string>brave</string>
-        <string>googlechrome</string>
-        <string>googlechromes</string>
-    </array>
+    <string>Локальный сервер для быстрого предпросмотра и Wi-Fi Live доступа.</string>
     <key>UILaunchScreen</key>
     <dict/>
 </dict>
