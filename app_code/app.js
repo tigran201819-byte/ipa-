@@ -5,6 +5,25 @@ const KEY_THEME = 'ipa_theme_v6';
 let savedProjects = JSON.parse(localStorage.getItem(KEY_PROJS) || '[]');
 let currentProject = null;
 let lineErrors = {};
+let cloudAutoEnabled = false;
+let cloudConnected = false;
+let collapsedFolders = {};
+let renameTarget = null;
+
+function hasNative() {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder);
+}
+
+function sendNative(obj) {
+  if (hasNative()) window.webkit.messageHandlers.nativeBuilder.postMessage(obj);
+}
+
+function decodeB64Json(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+}
 
 const TURNIKI_HTML = `<!DOCTYPE html>
 <html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
@@ -90,10 +109,10 @@ const TOOL_HTML = `<!DOCTYPE html>
 </html>`;
 
 const TEMPLATES = {
-  turniki: { appName: 'Turniki2D', bundleId: 'com.tigran.turniki.', pip: [], files: [{ path: 'index.html', lang: 'html', content: TURNIKI_HTML }] },
-  blank: { appName: 'MonoApp', bundleId: 'com.tigran.app.', pip: [], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }] },
-  python: { appName: 'PyApp', bundleId: 'com.tigran.py.', pip: ['micropip'], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }, { path: 'main.py', lang: 'py', content: 'print("Hello iOS")\n' }] },
-  tool: { appName: 'NotesIPA', bundleId: 'com.tigran.notes.', pip: [], files: [{ path: 'index.html', lang: 'html', content: TOOL_HTML }] }
+  turniki: { appName: 'Turniki2D', bundleId: 'com.tigran.turniki.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: TURNIKI_HTML }] },
+  blank: { appName: 'MonoApp', bundleId: 'com.tigran.app.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }] },
+  python: { appName: 'PyApp', bundleId: 'com.tigran.py.', pip: ['micropip'], folders: ['icon', 'src'], files: [{ path: 'index.html', lang: 'html', content: BLANK_HTML }, { path: 'src/main.py', lang: 'py', content: 'print("Hello iOS")\n' }] },
+  tool: { appName: 'NotesIPA', bundleId: 'com.tigran.notes.', pip: [], folders: ['icon'], files: [{ path: 'index.html', lang: 'html', content: TOOL_HTML }] }
 };
 
 function makeDefaultIconDataUrl(name) {
@@ -111,19 +130,47 @@ function makeDefaultIconDataUrl(name) {
   return c.toDataURL('image/png');
 }
 
-function ensureIconFile(proj) {
-  const iconDataUrl = proj.iconBase64 ? ('data:image/png;base64,' + proj.iconBase64) : makeDefaultIconDataUrl(proj.appName);
-  proj.iconBase64 = iconDataUrl.split(',')[1];
-  const idx = proj.files.findIndex(f => f.path === 'icon/AppIcon.png');
-  const fileObj = { path: 'icon/AppIcon.png', lang: 'png', isIcon: true, content: iconDataUrl };
-  if (idx >= 0) proj.files[idx] = fileObj;
-  else proj.files.push(fileObj);
+function ensureProjectStructure(proj) {
+  if (!proj.folders) proj.folders = [];
+  if (!proj.iconPath) proj.iconPath = 'icon/AppIcon.png';
+  if (!proj.updatedAt) proj.updatedAt = Date.now();
+
+  let iconFile = proj.files.find(f => f.path === proj.iconPath || f.isIcon);
+  if (!iconFile) {
+    const iconDataUrl = proj.iconBase64 ? ('data:image/png;base64,' + proj.iconBase64) : makeDefaultIconDataUrl(proj.appName);
+    proj.iconBase64 = iconDataUrl.split(',')[1];
+    proj.files.push({ path: proj.iconPath, lang: 'png', isIcon: true, content: iconDataUrl });
+  } else {
+    proj.iconPath = iconFile.path;
+    iconFile.isIcon = true;
+    if (iconFile.content.startsWith('data:image/')) {
+      proj.iconBase64 = iconFile.content.split(',')[1];
+    }
+  }
+
+  proj.files.forEach(f => {
+    const parts = f.path.split('/');
+    if (parts.length > 1) {
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc = acc ? acc + '/' + parts[i] : parts[i];
+        if (!proj.folders.includes(acc)) proj.folders.push(acc);
+      }
+    }
+  });
+}
+
+function applyTheme(theme) {
+  const isLight = theme === 'light';
+  document.body.classList.toggle('light', isLight);
+  document.getElementById('themeBtn').innerText = isLight ? 'Чёрная' : 'Белая';
+  try { localStorage.setItem(KEY_THEME, theme); } catch (e) {}
+  sendNative({ action: 'setTheme', theme });
 }
 
 function toggleTheme() {
-  const isLight = document.body.classList.toggle('light');
-  document.getElementById('themeBtn').innerText = isLight ? 'Чёрная' : 'Белая';
-  try { localStorage.setItem(KEY_THEME, isLight ? 'light' : 'dark'); } catch (e) {}
+  const next = document.body.classList.contains('light') ? 'dark' : 'light';
+  applyTheme(next);
 }
 
 function showAlert(title, msg) {
@@ -132,16 +179,36 @@ function showAlert(title, msg) {
   document.getElementById('lcAlertOverlay').style.display = 'flex';
 }
 
-function closeAlert() {
-  document.getElementById('lcAlertOverlay').style.display = 'none';
+function closeAlert() { document.getElementById('lcAlertOverlay').style.display = 'none'; }
+
+function openSettings() {
+  document.getElementById('cloudAutoToggle').checked = cloudAutoEnabled;
+  document.getElementById('cloudStatusText').innerText = cloudConnected
+    ? 'iCloud подключён. Проекты синхронизируются напрямую без файлов.'
+    : 'Подключи папку iCloud Drive один раз — дальше проекты синхронизируются автоматически.';
+  document.getElementById('settingsModal').style.display = 'flex';
+}
+function closeSettings() { document.getElementById('settingsModal').style.display = 'none'; }
+
+function onNativeInitState(b64) {
+  try {
+    const st = decodeB64Json(b64);
+    if (st.theme) applyTheme(st.theme);
+    cloudAutoEnabled = !!st.autoSync;
+    cloudConnected = !!st.cloudConnected;
+    if (cloudAutoEnabled && cloudConnected) syncCloudNow(false, true);
+  } catch (e) {}
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (localStorage.getItem(KEY_THEME) === 'light') {
+  const savedTheme = localStorage.getItem(KEY_THEME);
+  if (savedTheme === 'light') {
     document.body.classList.add('light');
     document.getElementById('themeBtn').innerText = 'Чёрная';
   }
+  sendNative({ action: 'getInitState' });
   renderSavedProjects();
+
   const draft = localStorage.getItem(KEY_DRAFT);
   if (draft) {
     try {
@@ -182,14 +249,17 @@ function handleRecovery(choice) {
 
 function autoSave() {
   if (!currentProject) return;
+  currentProject.updatedAt = Date.now();
   const sel = document.getElementById('editorFileSelect');
   const f = currentProject.files[sel.value];
-  if (f && !f.isIcon) {
+  if (f && !isImageFile(f)) {
     f.content = document.getElementById('codeArea').value;
   }
-  try {
-    localStorage.setItem(KEY_DRAFT, JSON.stringify(currentProject));
-  } catch (e) {}
+  try { localStorage.setItem(KEY_DRAFT, JSON.stringify(currentProject)); } catch (e) {}
+}
+
+function isImageFile(f) {
+  return !!(f.isIcon || (f.content && f.content.startsWith('data:image/')) || /\.(png|jpg|jpeg|webp|gif)$/i.test(f.path));
 }
 
 function renderSavedProjects() {
@@ -211,26 +281,27 @@ function renderSavedProjects() {
     </div>`).join('');
 }
 
-function openSaved(i) {
-  openWorkspace(JSON.parse(JSON.stringify(savedProjects[i])));
-}
+function openSaved(i) { openWorkspace(JSON.parse(JSON.stringify(savedProjects[i]))); }
 
 function deleteProj(i) {
   savedProjects.splice(i, 1);
   try { localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects)); } catch (e) {}
   renderSavedProjects();
+  if (cloudAutoEnabled && cloudConnected) syncCloudNow(true, true);
 }
 
 function upsertProject(p) {
   if (!p.id) p.id = 'p_' + Date.now();
+  p.updatedAt = Date.now();
   const idx = savedProjects.findIndex(x => x.id === p.id);
   if (idx >= 0) savedProjects[idx] = p;
   else savedProjects.unshift(p);
   try {
     localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects));
   } catch (e) {
-    showAlert('Память заполнена', 'Проект открыт, но не влез в кэш (лимит 5 МБ). Сохрани его через «В iCloud».');
+    showAlert('Память браузера', 'Проект открыт, но лимит кэша 5 МБ заполнен. Используй ZIP-бэкап или iCloud в Настройках.');
   }
+  if (cloudAutoEnabled && cloudConnected) syncCloudNow(true, true);
 }
 
 function saveProjectToLibrary() {
@@ -246,22 +317,24 @@ function useTemplate(k) {
   p.id = 'p_' + Date.now();
   p.bundleId += Math.floor(Math.random() * 900 + 100);
   p.iconBase64 = null;
-  ensureIconFile(p);
+  p.iconPath = 'icon/AppIcon.png';
+  ensureProjectStructure(p);
   openWorkspace(p);
   autoSave();
 }
 
 function openWorkspace(p) {
   currentProject = p;
-  ensureIconFile(currentProject);
-  document.getElementById('previewFrame').srcdoc = '';
+  ensureProjectStructure(currentProject);
+  document.getElementById('previewFrame').src = 'about:blank';
   document.getElementById('home-screen').classList.remove('active');
   document.getElementById('workspace-screen').style.display = 'block';
   document.getElementById('backHomeBtn').style.display = 'inline-block';
+  document.getElementById('settingsBtn').style.display = 'none';
   document.getElementById('headerTitle').innerText = p.appName;
   document.getElementById('appName').value = p.appName;
   document.getElementById('bundleId').value = p.bundleId;
-  document.getElementById('iconPreview').innerHTML = `<img src="data:image/png;base64,${p.iconBase64}">`;
+  updateIconUI();
   document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', i === 0));
   document.querySelectorAll('#workspace-screen .section').forEach((s, i) => s.classList.toggle('active', i === 0));
   renderFiles();
@@ -269,13 +342,22 @@ function openWorkspace(p) {
   renderPip();
 }
 
+function updateIconUI() {
+  if (!currentProject) return;
+  document.getElementById('iconPathLabel').innerText = currentProject.iconPath || 'icon/AppIcon.png';
+  document.getElementById('iconPreview').innerHTML = currentProject.iconBase64
+    ? `<img src="data:image/png;base64,${currentProject.iconBase64}">`
+    : '◻️';
+}
+
 function goHome() {
   autoSave();
-  document.getElementById('previewFrame').srcdoc = '';
+  document.getElementById('previewFrame').src = 'about:blank';
   document.getElementById('previewCard').classList.remove('preview-fullscreen');
   document.getElementById('workspace-screen').style.display = 'none';
   document.getElementById('home-screen').classList.add('active');
   document.getElementById('backHomeBtn').style.display = 'none';
+  document.getElementById('settingsBtn').style.display = 'inline-block';
   document.getElementById('headerTitle').innerText = 'IPA Студия';
   renderSavedProjects();
 }
@@ -301,6 +383,43 @@ function switchTab(name, el) {
 function loadIcon(e) {
   const f = e.target.files[0];
   if (!f || !currentProject) return;
+  resizeImageToPng(f, (url) => {
+    const iconPath = currentProject.iconPath || 'icon/AppIcon.png';
+    currentProject.iconBase64 = url.split(',')[1];
+    let existing = currentProject.files.find(x => x.path === iconPath);
+    if (existing) {
+      existing.content = url;
+      existing.isIcon = true;
+    } else {
+      currentProject.files.push({ path: iconPath, lang: 'png', isIcon: true, content: url });
+    }
+    ensureProjectStructure(currentProject);
+    updateIconUI();
+    renderFiles();
+    autoSave();
+  });
+  e.target.value = '';
+}
+
+function addImageAsset(e) {
+  const f = e.target.files[0];
+  if (!f || !currentProject) return;
+  const folder = document.getElementById('targetFolderSelect').value;
+  const cleanName = f.name.replace(/\.[^.]+$/, '') + '.png';
+  const fullPath = folder ? `${folder}/${cleanName}` : cleanName;
+  resizeImageToPng(f, (url) => {
+    const idx = currentProject.files.findIndex(x => x.path === fullPath);
+    const obj = { path: fullPath, lang: 'png', isIcon: false, content: url };
+    if (idx >= 0) currentProject.files[idx] = obj;
+    else currentProject.files.push(obj);
+    ensureProjectStructure(currentProject);
+    renderFiles();
+    autoSave();
+  });
+  e.target.value = '';
+}
+
+function resizeImageToPng(file, cb) {
   const r = new FileReader();
   r.onload = ev => {
     const img = new Image();
@@ -312,125 +431,195 @@ function loadIcon(e) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, 512, 512);
       ctx.drawImage(img, 0, 0, 512, 512);
-      const url = c.toDataURL('image/png');
-      currentProject.iconBase64 = url.split(',')[1];
-      ensureIconFile(currentProject);
-      document.getElementById('iconPreview').innerHTML = `<img src="${url}">`;
-      renderFiles();
-      autoSave();
+      cb(c.toDataURL('image/png'));
     };
     img.src = ev.target.result;
   };
-  r.readAsDataURL(f);
-  e.target.value = '';
+  r.readAsDataURL(file);
 }
 
-function openNativeIPAPicker() {
-  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-    window.webkit.messageHandlers.nativeBuilder.postMessage({ action: 'pickIPA' });
-  } else {
-    document.getElementById('ipaExtractInput').click();
+function setAsAppIcon(fileIdx) {
+  const f = currentProject.files[fileIdx];
+  if (!f || !isImageFile(f)) return;
+  currentProject.files.forEach(x => { x.isIcon = false; });
+  f.isIcon = true;
+  currentProject.iconPath = f.path;
+  currentProject.iconBase64 = f.content.split(',')[1];
+  updateIconUI();
+  renderFiles();
+  autoSave();
+  showAlert('Иконка обновлена', `Теперь иконкой приложения выбран файл <b>${f.path}</b>.`);
+}
+
+// === ПАПКИ И ФАЙЛЫ ===
+function renderFolderSelector() {
+  const sel = document.getElementById('targetFolderSelect');
+  const prev = sel.value;
+  const folders = [...new Set(currentProject.folders || [])].sort();
+  sel.innerHTML = `<option value="">Корень проекта (/)</option>` +
+    folders.map(f => `<option value="${f}">📁 ${f}/</option>`).join('');
+  if (folders.includes(prev)) sel.value = prev;
+}
+
+function createFolder() {
+  const raw = document.getElementById('newItemName').value.trim().replace(/^\/+|\/+$/g, '');
+  if (!raw || !currentProject) return;
+  const base = document.getElementById('targetFolderSelect').value;
+  const full = base ? `${base}/${raw}` : raw;
+  if (!currentProject.folders.includes(full)) currentProject.folders.push(full);
+  document.getElementById('newItemName').value = '';
+  renderFiles();
+  autoSave();
+}
+
+function createFile() {
+  const raw = document.getElementById('newItemName').value.trim().replace(/^\/+/, '');
+  if (!raw || !currentProject) return;
+  const base = document.getElementById('targetFolderSelect').value;
+  const fullPath = base ? `${base}/${raw}` : raw;
+  const ext = (fullPath.split('.').pop() || 'txt').toLowerCase();
+  if (currentProject.files.some(x => x.path === fullPath)) {
+    return showAlert('Файл существует', `Файл ${fullPath} уже есть.`);
   }
+  currentProject.files.push({ path: fullPath, lang: ext, content: '' });
+  ensureProjectStructure(currentProject);
+  document.getElementById('newItemName').value = '';
+  renderFiles();
+  updateEditorSelect();
+  autoSave();
 }
 
-function handleIPAFileUpload(e) {
-  const f = e.target.files[0];
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = ev => {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-      window.webkit.messageHandlers.nativeBuilder.postMessage({
-        action: 'parseIPA',
-        data: ev.target.result.split(',')[1]
-      });
-    } else {
-      showAlert('LiveContainer', 'Распаковка .IPA работает внутри iOS приложения.');
-    }
-  };
-  r.readAsDataURL(f);
-  e.target.value = '';
-}
-
-function onIPAExtractedB64(b64) {
-  try {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const jsonStr = new TextDecoder('utf-8').decode(bytes);
-    onIPAExtracted(jsonStr);
-  } catch (e) {
-    showAlert('Ошибка', 'Не удалось прочитать ответ: ' + e.message);
-  }
-}
-
-function onIPAExtracted(jsonStr) {
-  try {
-    const res = JSON.parse(jsonStr);
-    if (res.error) return showAlert('LiveContainer', res.error);
-    const p = {
-      id: 'p_' + Date.now(),
-      appName: res.appName || 'ImportedIPA',
-      bundleId: res.bundleId || 'com.imported.app',
-      iconBase64: res.iconBase64 || null,
-      pip: [],
-      files: res.files || []
-    };
-    ensureIconFile(p);
-    upsertProject(p);
-    renderSavedProjects();
-    openWorkspace(p);
-    if (res.warnings && res.warnings.length) {
-      showAlert('LiveContainer', res.warnings.map(w => `• ${w}`).join('<br><br>'));
-    }
-  } catch (e) {
-    showAlert('Ошибка', 'Сбой разбора IPA: ' + e.message);
-  }
+function toggleFolder(folder) {
+  collapsedFolders[folder] = !collapsedFolders[folder];
+  renderFiles();
 }
 
 function renderFiles() {
   if (!currentProject) return;
-  document.getElementById('fileCount').innerText = currentProject.files.length + ' шт.';
-  document.getElementById('fileList').innerHTML = currentProject.files.map((f, i) => {
-    if (f.isIcon || f.path === 'icon/AppIcon.png') {
-      return `
-        <div class="row-item">
-          <div class="row-left" onclick="document.getElementById('iconInput').click()">
-            <div class="icon-box sm"><img src="${f.content}"></div>
-            <div style="min-width:0">
-              <div style="font-size:13px;font-weight:600">${f.path}</div>
-              <div class="row-sub">Иконка приложения (нажми чтобы сменить)</div>
-            </div>
-          </div>
-          <span class="tag icon-tag">ICON</span>
-        </div>`;
-    }
-    return `
-      <div class="row-item">
-        <div class="row-left" onclick="jumpEdit(${i})">
-          <span class="tag">${f.lang}</span>
-          <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.path}</span>
-        </div>
-        <button type="button" class="btn-del" onclick="delFile(${i})">Удалить</button>
-      </div>`;
-  }).join('');
-}
+  ensureProjectStructure(currentProject);
+  renderFolderSelector();
+  document.getElementById('fileCount').innerText = `${currentProject.folders.length} пап. · ${currentProject.files.length} ф.`;
 
-function jumpEdit(i) {
-  const tabs = document.querySelectorAll('.tab');
-  switchTab('editor', tabs[2]);
-  document.getElementById('editorFileSelect').value = i;
-  openFileInEditor();
-}
+  const folders = [...new Set(currentProject.folders)].sort();
+  let html = '';
 
-function createFile() {
-  const path = document.getElementById('newFilePath').value.trim().replace(/^\/+/, '');
-  if (!path) return;
-  currentProject.files.push({
-    path,
-    lang: document.getElementById('newFileLang').value,
-    content: '// ' + path + '\n'
+  // Файлы в корне
+  currentProject.files.forEach((f, i) => {
+    if (!f.path.includes('/')) html += renderFileRow(f, i, false);
   });
-  document.getElementById('newFilePath').value = '';
+
+  // Папки и их содержимое
+  folders.forEach(folder => {
+    const isClosed = !!collapsedFolders[folder];
+    const inside = currentProject.files
+      .map((f, i) => ({ f, i }))
+      .filter(({ f }) => f.path.startsWith(folder + '/') && !f.path.slice(folder.length + 1).includes('/'));
+
+    html += `
+      <div class="row-item">
+        <div class="row-left" onclick="toggleFolder('${folder.replace(/'/g, "\\'")}')">
+          <span style="font-size:16px">${isClosed ? '📁' : '📂'}</span>
+          <div style="min-width:0">
+            <div style="font-size:14px;font-weight:700">${folder}/</div>
+            <div class="row-sub">${inside.length} файл.</div>
+          </div>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn-mini" onclick="openRename('folder','${folder.replace(/'/g, "\\'")}')">✎</button>
+          <button type="button" class="btn-del" onclick="deleteFolder('${folder.replace(/'/g, "\\'")}')">×</button>
+        </div>
+      </div>`;
+
+    if (!isClosed) {
+      inside.forEach(({ f, i }) => { html += renderFileRow(f, i, true); });
+    }
+  });
+
+  document.getElementById('fileList').innerHTML = html;
+}
+
+function renderFileRow(f, i, nested) {
+  const shortName = f.path.split('/').pop();
+  const img = isImageFile(f);
+  const left = img
+    ? `<div class="row-left" onclick="${f.isIcon ? "document.getElementById('iconInput').click()" : `setAsAppIcon(${i})`}">
+         <div class="icon-box sm"><img src="${f.content}"></div>
+         <div style="min-width:0">
+           <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis">${shortName}</div>
+           <div class="row-sub">${f.isIcon ? 'Иконка приложения' : 'Нажми, чтобы сделать иконкой'}</div>
+         </div>
+       </div>`
+    : `<div class="row-left" onclick="jumpEdit(${i})">
+         <span class="tag">${f.lang}</span>
+         <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shortName}</span>
+       </div>`;
+
+  const starBtn = img && !f.isIcon ? `<button type="button" class="btn-mini" onclick="setAsAppIcon(${i})">★</button>` : '';
+  const iconBadge = f.isIcon ? `<span class="tag icon-tag">ICON</span>` : '';
+  const delBtn = f.path === 'index.html' ? '' : `<button type="button" class="btn-del" onclick="delFile(${i})">×</button>`;
+
+  return `
+    <div class="row-item ${nested ? 'nested' : ''}">
+      ${left}
+      <div class="row-actions">
+        ${iconBadge}
+        ${starBtn}
+        <button type="button" class="btn-mini" onclick="openRename('file', ${i})">✎</button>
+        ${delBtn}
+      </div>
+    </div>`;
+}
+
+function openRename(type, target) {
+  renameTarget = { type, target };
+  document.getElementById('renameTitle').innerText = type === 'folder' ? 'Переименовать папку' : 'Переименовать / переместить файл';
+  document.getElementById('renameInput').value = type === 'folder' ? target : currentProject.files[target].path;
+  document.getElementById('renameModal').style.display = 'flex';
+}
+function closeRename() { document.getElementById('renameModal').style.display = 'none'; }
+
+function confirmRename() {
+  if (!renameTarget || !currentProject) return;
+  const val = document.getElementById('renameInput').value.trim().replace(/^\/+|\/+$/g, '');
+  if (!val) return;
+
+  if (renameTarget.type === 'folder') {
+    const oldF = renameTarget.target;
+    if (oldF !== val) {
+      currentProject.folders = currentProject.folders.map(f =>
+        f === oldF ? val : (f.startsWith(oldF + '/') ? val + f.slice(oldF.length) : f)
+      );
+      currentProject.files.forEach(f => {
+        if (f.path.startsWith(oldF + '/')) {
+          const newP = val + f.path.slice(oldF.length);
+          if (currentProject.iconPath === f.path) currentProject.iconPath = newP;
+          f.path = newP;
+        }
+      });
+    }
+  } else {
+    const f = currentProject.files[renameTarget.target];
+    if (f) {
+      if (currentProject.iconPath === f.path) currentProject.iconPath = val;
+      f.path = val;
+      f.lang = (val.split('.').pop() || 'txt').toLowerCase();
+    }
+  }
+  closeRename();
+  ensureProjectStructure(currentProject);
+  updateIconUI();
+  renderFiles();
+  updateEditorSelect();
+  autoSave();
+}
+
+function deleteFolder(folder) {
+  currentProject.folders = currentProject.folders.filter(f => f !== folder && !f.startsWith(folder + '/'));
+  currentProject.files = currentProject.files.filter(f => {
+    if (f.path === 'index.html') return true;
+    return !f.path.startsWith(folder + '/');
+  });
+  ensureProjectStructure(currentProject);
   renderFiles();
   updateEditorSelect();
   autoSave();
@@ -439,27 +628,32 @@ function createFile() {
 function delFile(i) {
   if (currentProject.files[i].path === 'index.html') return;
   currentProject.files.splice(i, 1);
+  ensureProjectStructure(currentProject);
   renderFiles();
   updateEditorSelect();
   autoSave();
+}
+
+// === РЕДАКТОР + ШИФРОВАНИЕ ===
+function jumpEdit(i) {
+  switchTab('editor', document.querySelectorAll('.tab')[2]);
+  document.getElementById('editorFileSelect').value = i;
+  openFileInEditor();
 }
 
 function updateEditorSelect() {
   if (!currentProject) return;
   const sel = document.getElementById('editorFileSelect');
   const prev = sel.value;
-  sel.innerHTML = currentProject.files.map((f, i) => {
-    if (f.isIcon || f.path === 'icon/AppIcon.png') return '';
-    return `<option value="${i}">${f.path}</option>`;
-  }).join('');
-  if (prev && currentProject.files[prev] && !currentProject.files[prev].isIcon) sel.value = prev;
+  sel.innerHTML = currentProject.files.map((f, i) => isImageFile(f) ? '' : `<option value="${i}">${f.path}</option>`).join('');
+  if (prev && currentProject.files[prev] && !isImageFile(currentProject.files[prev])) sel.value = prev;
   openFileInEditor();
 }
 
 function openFileInEditor() {
   const idx = document.getElementById('editorFileSelect').value;
   const f = currentProject && currentProject.files[idx];
-  if (f && !f.isIcon) {
+  if (f && !isImageFile(f)) {
     document.getElementById('codeArea').value = f.content;
     document.getElementById('errPopup').style.display = 'none';
     checkErrors();
@@ -470,34 +664,30 @@ function onCodeInput() { autoSave(); checkErrors(); }
 function syncScroll() { document.getElementById('lineGutter').scrollTop = document.getElementById('codeArea').scrollTop; }
 
 function checkErrors() {
-  const lines = document.getElementById('codeArea').value.split('\n');
+  const text = document.getElementById('codeArea').value;
+  const lines = text.split('\n');
   lineErrors = {};
-  const stack = [];
-  const pairs = { '(': ')', '{': '}', '[': ']' };
-  const close = { ')': '(', '}': '{', ']': '[' };
-
-  lines.forEach((txt, idx) => {
-    const ln = idx + 1;
-    let inStr = null;
-    for (let i = 0; i < txt.length; i++) {
-      const ch = txt[i];
-      if (ch === '\\') { i++; continue; }
-      if (inStr) {
-        if (ch === inStr) inStr = null;
-        continue;
+  if (!text.startsWith('/*IPABIN-')) {
+    const stack = [];
+    const pairs = { '(': ')', '{': '}', '[': ']' };
+    const close = { ')': '(', '}': '{', ']': '[' };
+    lines.forEach((txt, idx) => {
+      const ln = idx + 1;
+      let inStr = null;
+      for (let i = 0; i < txt.length; i++) {
+        const ch = txt[i];
+        if (ch === '\\') { i++; continue; }
+        if (inStr) { if (ch === inStr) inStr = null; continue; }
+        if (ch === '"' || ch === "'") { inStr = ch; continue; }
+        if (pairs[ch]) stack.push({ ch, ln });
+        else if (close[ch]) {
+          const last = stack.pop();
+          if (!last || last.ch !== close[ch]) lineErrors[ln] = `Строка ${ln}: Непарная скобка «${ch}»`;
+        }
       }
-      if (ch === '"' || ch === "'") { inStr = ch; continue; }
-      if (pairs[ch]) stack.push({ ch, ln });
-      else if (close[ch]) {
-        const last = stack.pop();
-        if (!last || last.ch !== close[ch]) lineErrors[ln] = `Строка ${ln}: Непарная скобка «${ch}»`;
-      }
-    }
-  });
-  stack.forEach(u => {
-    if (!lineErrors[u.ln]) lineErrors[u.ln] = `Строка ${u.ln}: Незакрытая скобка «${u.ch}»`;
-  });
-
+    });
+    stack.forEach(u => { if (!lineErrors[u.ln]) lineErrors[u.ln] = `Строка ${u.ln}: Незакрытая скобка «${u.ch}»`; });
+  }
   const cnt = Object.keys(lineErrors).length;
   document.getElementById('errBadge').innerText = cnt ? `Ошибок: ${cnt}` : '';
   document.getElementById('lineGutter').innerHTML = lines.map((_, i) => {
@@ -520,9 +710,43 @@ function saveCurrentCode() {
   const s = document.getElementById('saveStatus');
   s.style.display = 'block';
   s.innerText = 'Код применён';
-  setTimeout(() => { s.style.display = 'none'; }, 1400);
+  setTimeout(() => { s.style.display = 'none'; }, 1200);
 }
 
+function runEncrypt() {
+  const text = document.getElementById('codeArea').value;
+  if (!text) return;
+  if (text.trim().startsWith('/*IPABIN-')) return showAlert('Уже зашифровано', 'Этот файл уже в бинарном/AES-256 виде.');
+  const password = document.getElementById('cryptoPass').value;
+  const mode = document.getElementById('cryptoMode').value;
+  if (hasNative()) {
+    sendNative({ action: 'encryptCode', text, password, mode });
+  } else {
+    showAlert('CryptoKit', 'Нативное шифрование AES-256 работает внутри iOS приложения.');
+  }
+}
+
+function runDecrypt() {
+  const text = document.getElementById('codeArea').value;
+  if (!text.trim().startsWith('/*IPABIN-')) return showAlert('Не зашифровано', 'Этот файл не содержит шифрования IPABIN.');
+  const password = document.getElementById('cryptoPass').value;
+  if (hasNative()) {
+    sendNative({ action: 'decryptCode', text, password });
+  } else {
+    showAlert('CryptoKit', 'Расшифровка AES-256 работает внутри iOS приложения.');
+  }
+}
+
+function onCryptoResult(b64) {
+  const res = decodeB64Json(b64);
+  if (!res.ok) return showAlert('Ошибка шифрования', res.error);
+  document.getElementById('codeArea').value = res.text;
+  autoSave();
+  checkErrors();
+  showAlert('Готово', res.mode === 'encrypt' ? 'Код зашифрован (AES-256).' : 'Код успешно разбинарен обратно.');
+}
+
+// === PIP ===
 function addPip() {
   const v = document.getElementById('pipInput').value.trim();
   if (!v || !currentProject) return;
@@ -532,13 +756,7 @@ function addPip() {
   renderPip();
   autoSave();
 }
-
-function remPip(i) {
-  currentProject.pip.splice(i, 1);
-  renderPip();
-  autoSave();
-}
-
+function remPip(i) { currentProject.pip.splice(i, 1); renderPip(); autoSave(); }
 function renderPip() {
   const b = document.getElementById('pipList');
   if (!currentProject || !currentProject.pip || !currentProject.pip.length) {
@@ -550,47 +768,34 @@ function renderPip() {
   ).join('');
 }
 
+// === БЫСТРЫЙ ПРЕДПРОСМОТР + БРАУЗЕР ===
 function renderLivePreview() {
   if (!currentProject) return;
-  const f = document.getElementById('previewFrame');
+  autoSave();
   document.getElementById('previewConsole').innerHTML = 'Запуск...';
-  f.srcdoc = '';
-
-  const idxFile = currentProject.files.find(x => x.path === 'index.html') || currentProject.files[0];
-  let html = idxFile ? idxFile.content : '';
-
-  const iconFile = currentProject.files.find(x => x.path === 'icon/AppIcon.png');
-  if (iconFile) {
-    html = html.split('./icon/AppIcon.png').join(iconFile.content);
-    html = html.split('icon/AppIcon.png').join(iconFile.content);
+  if (hasNative()) {
+    sendNative({ action: 'startPreview', files: currentProject.files, browser: 'none' });
+  } else {
+    const idxFile = currentProject.files.find(x => x.path === 'index.html') || currentProject.files[0];
+    document.getElementById('previewFrame').srcdoc = idxFile ? idxFile.content : '';
   }
+}
 
-  const hook = `<script>
-    (function(){
-      const oldLog = console.log;
-      console.log = function(...a){
-        oldLog.apply(console, a);
-        parent.postMessage({type:'previewLog', level:'log', text: a.map(String).join(' ')}, '*');
-      };
-      window.onerror = function(m, u, l){
-        parent.postMessage({type:'previewLog', level:'error', text: m + ' (строка ' + l + ')'}, '*');
-      };
-    })();
-  <\/script>`;
+function onPreviewReady(b64) {
+  const res = decodeB64Json(b64);
+  if (res.url) {
+    document.getElementById('previewFrame').src = res.url;
+  }
+}
 
-  const css = currentProject.files.filter(x => x.path.endsWith('.css')).map(x => `<style>${x.content}</style>`).join('');
-  const js = currentProject.files.filter(x => x.path.endsWith('.js')).map(x => `<script>${x.content}<\/script>`).join('');
-
-  if (html.includes('<head>')) html = html.replace('<head>', '<head>' + hook);
-  else html = hook + html;
-
-  if (html.includes('</head>')) html = html.replace('</head>', css + '</head>');
-  else html = css + html;
-
-  if (html.includes('</body>')) html = html.replace('</body>', js + '</body>');
-  else html = html + js;
-
-  setTimeout(() => { f.srcdoc = html; }, 30);
+function openExternalBrowser(browser) {
+  if (!currentProject) return;
+  autoSave();
+  if (hasNative()) {
+    sendNative({ action: 'startPreview', files: currentProject.files, browser });
+  } else {
+    showAlert('Браузер', 'Запуск локального сервера для Safari/Brave/Chrome работает внутри iOS приложения.');
+  }
 }
 
 function toggleFullscreen() {
@@ -599,45 +804,129 @@ function toggleFullscreen() {
   document.getElementById('fsBtn').innerText = isFs ? 'Свернуть' : 'На весь экран';
 }
 
-function exportToICloud() {
-  if (!currentProject) return;
-  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-    window.webkit.messageHandlers.nativeBuilder.postMessage({
-      action: 'exportProject',
-      filename: currentProject.appName + '.ipaproj',
-      data: JSON.stringify(currentProject)
+// === iCLOUD + ZIP БЭКАП ===
+function connectICloud() {
+  if (!hasNative()) return showAlert('iCloud', 'Доступно внутри iOS приложения.');
+  sendNative({ action: 'connectICloudFolder' });
+}
+
+function onCloudConnected(b64) {
+  const res = decodeB64Json(b64);
+  if (!res.ok) return showAlert('iCloud', res.error || 'Не удалось подключить.');
+  cloudConnected = true;
+  cloudAutoEnabled = true;
+  document.getElementById('cloudAutoToggle').checked = true;
+  document.getElementById('cloudStatusText').innerText = `Подключено к папке «${res.folder}».`;
+  syncCloudNow(false, false);
+}
+
+function toggleCloudAuto(val) {
+  cloudAutoEnabled = val;
+  sendNative({ action: 'setICloudAuto', enabled: val });
+  if (val && !cloudConnected) connectICloud();
+}
+
+function syncCloudNow(pushOnly, silent) {
+  if (!hasNative()) return;
+  window._cloudSilent = !!silent;
+  sendNative({ action: 'cloudSyncNow', data: JSON.stringify(savedProjects), pushOnly: !!pushOnly });
+}
+
+function onCloudSyncResult(b64) {
+  const res = decodeB64Json(b64);
+  if (!res.ok) {
+    if (!window._cloudSilent) showAlert('iCloud', res.error);
+    return;
+  }
+  try {
+    const merged = JSON.parse(res.data);
+    savedProjects = merged;
+    try { localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects)); } catch (e) {}
+    renderSavedProjects();
+    if (!window._cloudSilent) showAlert('iCloud синхронизирован', `Актуальных проектов: ${res.count}`);
+  } catch (e) {}
+}
+
+function exportAllProjectsZip() {
+  if (!savedProjects.length) return showAlert('Пусто', 'Сначала сохрани хотя бы один проект.');
+  if (!hasNative()) return showAlert('ZIP-бэкап', 'Доступно внутри iOS приложения.');
+  sendNative({ action: 'exportAllZip', data: JSON.stringify(savedProjects) });
+}
+
+function onBackupExportDone(b64) {
+  const res = decodeB64Json(b64);
+  if (res.error) showAlert('Ошибка ZIP', res.error);
+  else showAlert('ZIP создан', `Архив <b>${res.filename}</b> готов — перешли его на другое устройство.`);
+}
+
+function importAllProjectsZip() {
+  if (!hasNative()) return showAlert('ZIP-импорт', 'Доступно внутри iOS приложения.');
+  sendNative({ action: 'importAllZip' });
+}
+
+function onBackupImportDone(b64) {
+  const res = decodeB64Json(b64);
+  if (res.error) return showAlert('Ошибка ZIP', res.error);
+  try {
+    const imported = JSON.parse(res.data);
+    let added = 0;
+    imported.forEach(p => {
+      ensureProjectStructure(p);
+      const idx = savedProjects.findIndex(x => x.id === p.id);
+      if (idx >= 0) savedProjects[idx] = p;
+      else { savedProjects.unshift(p); added++; }
     });
-  } else {
-    const blob = new Blob([JSON.stringify(currentProject)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = currentProject.appName + '.ipaproj';
-    a.click();
+    try { localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects)); } catch (e) {}
+    renderSavedProjects();
+    closeSettings();
+    showAlert('Импорт завершён', `Загружено проектов: ${imported.length} (новых: ${added}).`);
+  } catch (e) {
+    showAlert('Ошибка', 'Повреждённый архив.');
   }
 }
 
-function importProjectFromICloud(e) {
+// === РАСПАКОВКА И СБОРКА IPA ===
+function openNativeIPAPicker() {
+  if (hasNative()) sendNative({ action: 'pickIPA' });
+  else document.getElementById('ipaExtractInput').click();
+}
+
+function handleIPAFileUpload(e) {
   const f = e.target.files[0];
   if (!f) return;
-  const r = new FileReader();
-  r.onload = ev => {
-    try {
-      const p = JSON.parse(ev.target.result);
-      ensureIconFile(p);
-      upsertProject(p);
-      renderSavedProjects();
-      openWorkspace(p);
-    } catch (err) {
-      showAlert('Ошибка', 'Не удалось прочитать файл проекта.');
-    }
-  };
-  r.readAsText(f);
+  showAlert('LiveContainer', 'Распаковка .IPA работает внутри iOS приложения.');
   e.target.value = '';
+}
+
+function onIPAExtractedB64(b64) {
+  try {
+    const res = decodeB64Json(b64);
+    if (res.error) return showAlert('IPA', res.error);
+    const p = {
+      id: 'p_' + Date.now(),
+      appName: res.appName || 'ImportedIPA',
+      bundleId: res.bundleId || 'com.imported.app',
+      iconBase64: res.iconBase64 || null,
+      iconPath: 'icon/AppIcon.png',
+      folders: ['icon'],
+      pip: [],
+      files: res.files || []
+    };
+    ensureProjectStructure(p);
+    upsertProject(p);
+    renderSavedProjects();
+    openWorkspace(p);
+    if (res.warnings && res.warnings.length) {
+      showAlert('IPA импортирован', res.warnings.map(w => `• ${w}`).join('<br><br>'));
+    }
+  } catch (e) {
+    showAlert('Ошибка', 'Сбой разбора IPA: ' + e.message);
+  }
 }
 
 function buildOfflineIPA() {
   if (!currentProject) return;
-  ensureIconFile(currentProject);
+  ensureProjectStructure(currentProject);
   const btn = document.getElementById('buildBtn');
   const out = document.getElementById('buildOutput');
   const files = [...currentProject.files];
@@ -646,15 +935,16 @@ function buildOfflineIPA() {
   }
   btn.innerText = 'Сборка...';
   out.style.display = 'block';
-  out.innerText = 'Упаковываем файлы и icon/AppIcon.png в .ipa...';
+  out.innerText = 'Упаковываем все папки, файлы и иконку в .ipa...';
 
-  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-    window.webkit.messageHandlers.nativeBuilder.postMessage({
+  if (hasNative()) {
+    sendNative({
       action: 'buildIPA',
       appName: currentProject.appName,
       bundleId: currentProject.bundleId,
-      files: files,
-      iconBase64: currentProject.iconBase64
+      files,
+      iconBase64: currentProject.iconBase64,
+      iconPath: currentProject.iconPath || 'icon/AppIcon.png'
     });
   } else {
     btn.innerText = 'Собрать 1 IPA на телефон';
