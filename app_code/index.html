@@ -48,7 +48,7 @@
     transition: background var(--tr), color var(--tr);
   }
 
-  .header, .card, .tab, .btn, .row-item, .tpl-card, .pill-btn, input, select, .modal, .mini-console, .editor-wrap, .gutter {
+  .header, .card, .tab, .btn, .row-item, .tpl-card, .pill-btn, input, select, .modal, .mini-console, .editor-wrap, .gutter, .qkey, .search-box {
     transition: background var(--tr), color var(--tr), border-color var(--tr), box-shadow var(--tr), transform 0.2s ease;
   }
 
@@ -183,13 +183,14 @@
     background: var(--surface-2);
     color: var(--text);
     border: 1px solid var(--border);
-    padding: 6px 8px;
-    font-size: 12px;
+    padding: 6px 10px;
+    font-size: 13px;
     font-weight: 600;
     border-radius: 8px;
     cursor: pointer;
   }
   .btn-mini:active { transform: scale(0.94); }
+  .btn-mini:disabled { opacity: 0.35; pointer-events: none; }
 
   .btn-del {
     background: transparent;
@@ -262,6 +263,69 @@
     flex-shrink: 0;
   }
   .tag.icon-tag { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+  /* ПОИСК И ЗАМЕНА */
+  .search-box {
+    display: none;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+    margin-bottom: 12px;
+  }
+  .search-box.open { display: block; }
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .search-row:last-child { margin-bottom: 0; }
+  .search-row input {
+    margin: 0;
+    padding: 8px 10px;
+    font-size: 13px;
+    border-radius: 8px;
+    flex: 1;
+    min-width: 0;
+  }
+  .find-count {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: "SF Mono", Menlo, monospace;
+    min-width: 36px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  /* ПАНЕЛЬ БЫСТРЫХ КЛАВИШ */
+  .quick-keys {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 4px 0 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .quick-keys::-webkit-scrollbar { display: none; }
+  .qkey {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 36px;
+    height: 34px;
+    padding: 0 10px;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    user-select: none;
+  }
+  .qkey:active { transform: scale(0.92); background: var(--accent); color: var(--accent-text); }
 
   .editor-wrap {
     display: flex;
@@ -463,9 +527,12 @@
     </div>
 
     <div class="card">
-      <div class="card-title">Распаковать .IPA</div>
+      <div class="card-title">Импорт проекта</div>
       <input type="file" id="ipaExtractInput" accept=".ipa" style="display:none" onchange="handleIPAFileUpload(event)">
-      <button type="button" class="btn" onclick="openNativeIPAPicker()">Открыть и разобрать .IPA</button>
+      <div class="grid-2">
+        <button type="button" class="btn" onclick="openNativeIPAPicker()">Разобрать .IPA</button>
+        <button type="button" class="btn btn-sec" style="width:100%" onclick="openSiteZipPicker()">Сайт из .ZIP</button>
+      </div>
     </div>
 
     <div class="card">
@@ -551,18 +618,42 @@
       </div>
     </div>
 
-    <!-- 3. РЕДАКТОР + ШИФРОВАНИЕ -->
+    <!-- 3. РЕДАКТОР + ПОИСК + UNDO/REDO + БЫСТРЫЕ КЛАВИШИ + ШИФРОВАНИЕ -->
     <div id="tab-editor" class="section">
       <div class="card">
         <div class="card-title">
-          <span>Редактор кода</span>
-          <span id="errBadge" style="font-size:12px;color:var(--danger)"></span>
+          <span id="errBadge" style="font-size:13px;">Редактор</span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn-mini" id="undoBtn" onclick="undoCode()" title="Отменить">↶</button>
+            <button type="button" class="btn-mini" id="redoBtn" onclick="redoCode()" title="Повторить">↷</button>
+            <button type="button" class="btn-mini" id="searchToggleBtn" onclick="toggleSearchBar()">Поиск</button>
+          </div>
         </div>
+
         <select id="editorFileSelect" onchange="openFileInEditor()"></select>
+
+        <!-- ПОИСК И ЗАМЕНА -->
+        <div id="searchBox" class="search-box">
+          <div class="search-row">
+            <input type="text" id="findInput" placeholder="Найти в коде..." oninput="findMatches()">
+            <span class="find-count" id="findCount">0/0</span>
+            <button type="button" class="btn-mini" onclick="jumpMatch(-1)">↑</button>
+            <button type="button" class="btn-mini" onclick="jumpMatch(1)">↓</button>
+          </div>
+          <div class="search-row">
+            <input type="text" id="replaceInput" placeholder="Заменить на...">
+            <button type="button" class="btn-mini" onclick="replaceCurrent()">1</button>
+            <button type="button" class="btn-mini" onclick="replaceAllMatches()">Все</button>
+          </div>
+        </div>
+
+        <!-- ПАНЕЛЬ БЫСТРЫХ КЛАВИШ -->
+        <div id="quickKeysBar" class="quick-keys"></div>
+
         <div id="errPopup" class="err-pop"></div>
         <div class="editor-wrap">
           <div class="gutter" id="lineGutter"></div>
-          <textarea id="codeArea" class="code-ed" spellcheck="false" oninput="onCodeInput()" onscroll="syncScroll()"></textarea>
+          <textarea id="codeArea" class="code-ed" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" oninput="onCodeInput()" onscroll="syncScroll()"></textarea>
         </div>
         <button type="button" class="btn" onclick="saveCurrentCode()">Применить код</button>
         <div id="saveStatus" class="status-box"></div>
