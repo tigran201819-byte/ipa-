@@ -18,13 +18,10 @@ icon_contents = {
             "size": "1024x1024"
         }
     ],
-    "info": {
-        "author": "xcode",
-        "version": 1
-    }
+    "info": {"author": "xcode", "version": 1}
 }
 
-found_icons = glob.glob("app_code/icon.*")
+found_icons = glob.glob("app_code/icon.*") + glob.glob("app_code/icon/AppIcon.*")
 if found_icons:
     src = found_icons[0]
     os.system(f'sips -s format png -z 1024 1024 "{src}" --out Assets.xcassets/AppIcon.appiconset/icon-1024.png')
@@ -61,7 +58,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0.04, green: 0.02, blue: 0.09, alpha: 1.0)
+        view.backgroundColor = .black
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
@@ -69,17 +66,13 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
 
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        webView.backgroundColor = UIColor(red: 0.04, green: 0.02, blue: 0.09, alpha: 1.0)
+        webView.backgroundColor = .black
         webView.isOpaque = false
         view.addSubview(webView)
 
         if let htmlPath = Bundle.main.path(forResource: "index", ofType: "html", inDirectory: "app_code") {
             let url = URL(fileURLWithPath: htmlPath)
-            if let htmlStr = try? String(contentsOf: url, encoding: .utf8) {
-                webView.loadHTMLString(htmlStr, baseURL: url.deletingLastPathComponent())
-            } else {
-                webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-            }
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
     }
 
@@ -148,13 +141,8 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         format.opaque = true
         format.scale = 1.0
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            let colors = [
-                UIColor(red: 0.45, green: 0.16, blue: 0.85, alpha: 1.0).cgColor,
-                UIColor(red: 0.08, green: 0.04, blue: 0.18, alpha: 1.0).cgColor
-            ] as CFArray
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
-                ctx.cgContext.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 512, y: 512), options: [])
-            }
+            UIColor(white: 0.08, alpha: 1.0).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
             let letter = String(appName.prefix(1)).uppercased()
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 240, weight: .bold),
@@ -178,14 +166,14 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             return ["error": "Не удалось открыть архив IPA. Файл повреждён или зашифрован."]
         }
 
-        let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "xml", "plist", "lua", "swift", "c", "cpp", "h", "sh", "yml", "yaml"]
+        let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "xml", "plist", "lua", "swift", "c", "cpp", "h"]
 
         for entry in entries {
             let name = entry.name
             if name.hasSuffix("/") { continue }
 
             if name.contains("SC_Info/") || name.hasSuffix(".sinf") || name.hasSuffix(".supf") {
-                warnings.append("Обнаружена защита Apple FairPlay DRM: расшифровка бинарника невозможна.")
+                warnings.append("Обнаружена защита FairPlay DRM: расшифровка бинарника невозможна.")
             }
 
             let fileName = (name as NSString).lastPathComponent
@@ -222,17 +210,13 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
                     } else if let range = name.range(of: ".app/") {
                         cleanPath = String(name[range.upperBound...])
                     }
-                    extractedFiles.append([
-                        "path": cleanPath,
-                        "lang": ext,
-                        "content": text
-                    ])
+                    extractedFiles.append(["path": cleanPath, "lang": ext, "content": text])
                 } else {
                     warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка")
                 }
             } else if ext.isEmpty || ext == "dylib" || ext == "framework" {
                 if !fileName.hasPrefix("libswift") {
-                    warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка (скомпилированный / зашифрованный код)")
+                    warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка")
                 }
             }
         }
@@ -241,7 +225,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             extractedFiles.append([
                 "path": "index.html",
                 "lang": "html",
-                "content": "<!DOCTYPE html>\\n<html lang=\\"ru\\">\\n<head><meta charset=\\"UTF-8\\"></head>\\n<body style=\\"background:#090512;color:#fff;font-family:sans-serif;padding:20px;\\">\\n<h2>Импортированный пакет</h2>\\n<p>Открытый веб-код внутри IPA не найден (приложение скомпилировано в машинный код или зашифровано).</p>\\n</body>\\n</html>"
+                "content": "<!DOCTYPE html>\\n<html lang=\\"ru\\"><head><meta charset=\\"UTF-8\\"></head><body style=\\"background:#000;color:#fff;font-family:-apple-system,sans-serif;padding:24px\\"><h2>Импортированный пакет</h2><p>Открытый код не найден.</p></body></html>"
             ])
         }
 
@@ -269,7 +253,6 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         let targetAppURL = payloadDir.appendingPathComponent("\\(finalAppName).app")
         try fm.copyItem(at: currentAppURL, to: targetAppURL)
 
-        // 1. Удаляем старую подпись и кэш ассетов родительского бандла
         try? fm.removeItem(at: targetAppURL.appendingPathComponent("_CodeSignature"))
         try? fm.removeItem(at: targetAppURL.appendingPathComponent("embedded.mobileprovision"))
         try? fm.removeItem(at: targetAppURL.appendingPathComponent("Assets.car"))
@@ -282,21 +265,32 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             }
         }
 
-        let oldCodeDir = targetAppURL.appendingPathComponent("app_code")
-        try? fm.removeItem(at: oldCodeDir)
-        try fm.createDirectory(at: oldCodeDir, withIntermediateDirectories: true)
+        let codeDir = targetAppURL.appendingPathComponent("app_code")
+        try? fm.removeItem(at: codeDir)
+        try fm.createDirectory(at: codeDir, withIntermediateDirectories: true)
 
+        // Пишем файлы проекта (если файл data:image/... — декодируем в реальный бинарный PNG)
         for f in files {
             guard let relPath = f["path"], let content = f["content"] else { continue }
-            let fileURL = oldCodeDir.appendingPathComponent(relPath)
+            let fileURL = codeDir.appendingPathComponent(relPath)
             try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
+                let rawB64 = String(content[comma.upperBound...])
+                if let imgData = Data(base64Encoded: rawB64) {
+                    try imgData.write(to: fileURL)
+                    continue
+                }
+            }
             try content.write(to: fileURL, atomically: true, encoding: .utf8)
         }
 
-        // 2. Рендерим новую непрозрачную иконку во все стандартные имена iOS + внутрь проекта
+        // Берём иконку из icon/AppIcon.png в проекте, из iconBase64 или генерируем
+        let projectIconURL = codeDir.appendingPathComponent("icon/AppIcon.png")
         let sourceImg: UIImage
-        if let b64 = iconB64, !b64.isEmpty, let rawData = Data(base64Encoded: b64), let uiImg = UIImage(data: rawData) {
-            sourceImg = uiImg
+        if let fileData = try? Data(contentsOf: projectIconURL), let img = UIImage(data: fileData) {
+            sourceImg = img
+        } else if let b64 = iconB64, !b64.isEmpty, let rawData = Data(base64Encoded: b64), let img = UIImage(data: rawData) {
+            sourceImg = img
         } else {
             sourceImg = generateFallbackIcon(appName: appName)
         }
@@ -311,33 +305,20 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             ("Icon.png", 1024)
         ]
 
+        try fm.createDirectory(at: projectIconURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
         for (fileName, dim) in iconVariants {
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: dim, height: dim), format: format)
-            let pngData = renderer.image { _ in
+            if let pngData = renderer.image(actions: { _ in
                 sourceImg.draw(in: CGRect(x: 0, y: 0, width: dim, height: dim))
-            }.pngData()
-            if let data = pngData {
-                try? data.write(to: targetAppURL.appendingPathComponent(fileName))
+            }).pngData() {
+                try? pngData.write(to: targetAppURL.appendingPathComponent(fileName))
                 if fileName == "Icon.png" {
-                    // Сохраняем также в папку проекта как icon.png
-                    try? data.write(to: oldCodeDir.appendingPathComponent("icon.png"))
+                    try? pngData.write(to: projectIconURL)
                 }
             }
         }
 
-        // 3. Генерируем скрипт подключения иконки icon_config.js внутри проекта
-        let iconScript = """
-        window.APP_ICON_PATH = "./icon.png";
-        (function() {
-            var link = document.createElement('link');
-            link.rel = 'apple-touch-icon';
-            link.href = './icon.png';
-            document.head.appendChild(link);
-        })();
-        """
-        try? iconScript.write(to: oldCodeDir.appendingPathComponent("icon_config.js"), atomically: true, encoding: .utf8)
-
-        // 4. Обновляем Info.plist под стандарт AppIcon60x60 (без расширения .png)
         let plistURL = targetAppURL.appendingPathComponent("Info.plist")
         if let plistData = try? Data(contentsOf: plistURL),
            var plistDict = try? PropertyListSerialization.propertyList(from: plistData, options: .mutableContainersAndLeaves, format: nil) as? [String: Any] {
@@ -483,7 +464,7 @@ class PureSwiftZip {
 
             var cdHeader = Data()
             cdHeader.appendUInt32(0x02014b50)
-            cdHeader.appendUInt16(0x0314) // Unix + ZIP 2.0
+            cdHeader.appendUInt16(0x0314)
             cdHeader.appendUInt16(20)
             cdHeader.appendUInt16(0)
             cdHeader.appendUInt16(0)
@@ -497,7 +478,7 @@ class PureSwiftZip {
             cdHeader.appendUInt16(0)
             cdHeader.appendUInt16(0)
             cdHeader.appendUInt16(0)
-            cdHeader.appendUInt32(0x81a40000) // Права доступа rw-r--r-- (0644) для LiveContainer
+            cdHeader.appendUInt32(0x81a40000)
             cdHeader.appendUInt32(localOffset)
             cdHeader.append(nameData)
 
