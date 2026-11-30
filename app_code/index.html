@@ -19,6 +19,16 @@
     --success: #30D158;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     --tr: 0.35s cubic-bezier(0.25, 1, 0.5, 1);
+
+    /* PyCharm цвета (Тёмная тема) */
+    --tok-fn: #C678DD;
+    --tok-loop: #32D74B;
+    --tok-kw: #E89B48;
+    --tok-call: #FFC66D;
+    --tok-str: #5CE1E6;
+    --tok-num: #6897BB;
+    --tok-com: #7A7A82;
+    --tok-tag: #E8BF6A;
   }
 
   body.light {
@@ -34,6 +44,16 @@
     --danger: #FF3B30;
     --success: #34C759;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+
+    /* PyCharm цвета (Светлая тема) */
+    --tok-fn: #8E24AA;
+    --tok-loop: #1B873F;
+    --tok-kw: #C45500;
+    --tok-call: #005CC5;
+    --tok-str: #0A7B83;
+    --tok-num: #1750EB;
+    --tok-com: #8C8C94;
+    --tok-tag: #9E4B00;
   }
 
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -274,29 +294,10 @@
     margin-bottom: 12px;
   }
   .search-box.open { display: block; }
-  .search-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 8px;
-  }
+  .search-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
   .search-row:last-child { margin-bottom: 0; }
-  .search-row input {
-    margin: 0;
-    padding: 8px 10px;
-    font-size: 13px;
-    border-radius: 8px;
-    flex: 1;
-    min-width: 0;
-  }
-  .find-count {
-    font-size: 12px;
-    color: var(--muted);
-    font-family: "SF Mono", Menlo, monospace;
-    min-width: 36px;
-    text-align: center;
-    flex-shrink: 0;
-  }
+  .search-row input { margin: 0; padding: 8px 10px; font-size: 13px; border-radius: 8px; flex: 1; min-width: 0; }
+  .find-count { font-size: 12px; color: var(--muted); font-family: "SF Mono", Menlo, monospace; min-width: 36px; text-align: center; flex-shrink: 0; }
 
   /* ПАНЕЛЬ БЫСТРЫХ КЛАВИШ */
   .quick-keys {
@@ -305,6 +306,7 @@
     overflow-x: auto;
     padding: 4px 0 10px;
     -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
   }
   .quick-keys::-webkit-scrollbar { display: none; }
   .qkey {
@@ -312,8 +314,8 @@
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 8px;
-    min-width: 36px;
-    height: 34px;
+    min-width: 38px;
+    height: 36px;
     padding: 0 10px;
     font-family: "SF Mono", Menlo, monospace;
     font-size: 14px;
@@ -324,9 +326,11 @@
     flex-shrink: 0;
     cursor: pointer;
     user-select: none;
+    touch-action: pan-x;
   }
   .qkey:active { transform: scale(0.92); background: var(--accent); color: var(--accent-text); }
 
+  /* РЕДАКТОР С ПОДСВЕТКОЙ PYCHARM */
   .editor-wrap {
     display: flex;
     background: var(--bg);
@@ -334,7 +338,7 @@
     border-radius: 12px;
     overflow: hidden;
     margin-bottom: 12px;
-    height: 270px;
+    height: 290px;
   }
   .gutter {
     width: 44px;
@@ -342,7 +346,7 @@
     border-right: 1px solid var(--border);
     padding: 12px 4px;
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 20px;
     color: var(--muted);
     text-align: right;
@@ -352,20 +356,54 @@
   }
   .l-num { height: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-right: 4px; }
   .err-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); cursor: pointer; flex-shrink: 0; }
-  textarea.code-ed {
+
+  .code-stage {
+    position: relative;
     flex: 1;
-    background: transparent;
-    border: none;
-    color: var(--text);
+    height: 100%;
+    overflow: hidden;
+  }
+  .code-highlight, textarea.code-ed {
+    position: absolute;
+    inset: 0;
+    margin: 0;
     padding: 12px;
-    font-family: "SF Mono", Menlo, monospace;
-    font-size: 12px;
+    border: none;
+    width: 100%;
+    height: 100%;
+    font-family: "SF Mono", Menlo, Monaco, monospace;
+    font-size: 13px;
     line-height: 20px;
+    tab-size: 4;
+    letter-spacing: 0;
+    word-spacing: 0;
+    white-space: pre;
+    -webkit-text-size-adjust: 100%;
+  }
+  .code-highlight {
+    pointer-events: none;
+    overflow: hidden;
+    color: var(--text);
+    background: transparent;
+  }
+  textarea.code-ed {
+    background: transparent;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    caret-color: var(--text);
     outline: none;
     resize: none;
-    white-space: pre;
     overflow: auto;
   }
+
+  .tok-fn { color: var(--tok-fn); font-weight: 600; }
+  .tok-loop { color: var(--tok-loop); font-weight: 600; }
+  .tok-kw { color: var(--tok-kw); font-weight: 600; }
+  .tok-call { color: var(--tok-call); }
+  .tok-str { color: var(--tok-str); }
+  .tok-num { color: var(--tok-num); }
+  .tok-com { color: var(--tok-com); font-style: italic; }
+  .tok-tag { color: var(--tok-tag); }
 
   .err-pop {
     background: rgba(255, 69, 58, 0.14);
@@ -385,6 +423,7 @@
     border-radius: 24px;
     overflow: hidden;
     background: #000;
+    touch-action: auto;
   }
   .phone-frame iframe {
     width: 100%;
@@ -428,42 +467,26 @@
     padding-top: 12px;
     border-top: 1px solid var(--border);
   }
-  .browser-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
-
-  .switch-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 0;
-  }
-  .switch {
-    position: relative;
-    width: 48px;
-    height: 28px;
-    flex-shrink: 0;
-  }
-  .switch input { opacity: 0; width: 0; height: 0; }
-  .slider {
-    position: absolute;
-    inset: 0;
-    background: var(--surface-2);
+  .browser-hint { font-size: 12px; color: var(--muted); margin-top: 8px; text-align: center; }
+  .wifi-pill {
+    margin-top: 8px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 999px;
-    cursor: pointer;
-    transition: 0.3s;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    color: var(--muted);
+    display: none;
+    text-align: center;
+    word-break: break-all;
   }
-  .slider:before {
-    content: "";
-    position: absolute;
-    width: 22px;
-    height: 22px;
-    left: 2px;
-    top: 2px;
-    background: var(--text);
-    border-radius: 50%;
-    transition: 0.3s;
-  }
+
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+  .switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; cursor: pointer; transition: 0.3s; }
+  .slider:before { content: ""; position: absolute; width: 22px; height: 22px; left: 2px; top: 2px; background: var(--text); border-radius: 50%; transition: 0.3s; }
   .switch input:checked + .slider { background: var(--success); border-color: var(--success); }
   .switch input:checked + .slider:before { transform: translateX(20px); background: #fff; }
 
@@ -551,7 +574,7 @@
         <div class="tpl-card" onclick="useTemplate('python')">
           <div class="tpl-ico">🐍</div>
           <div class="tpl-name">Python + pip</div>
-          <div class="tpl-desc">Скрипт и requirements.txt</div>
+          <div class="tpl-desc">Скрипт с подсветкой PyCharm</div>
         </div>
         <div class="tpl-card" onclick="useTemplate('tool')">
           <div class="tpl-ico">📝</div>
@@ -597,16 +620,16 @@
     <!-- 2. ПАПКИ И ФАЙЛЫ -->
     <div id="tab-files" class="section">
       <div class="card">
-        <div class="card-title">Создать папку или файл</div>
-        <label>Куда добавить</label>
+        <div class="card-title">Добавить папку или файлы</div>
+        <label>Папка назначения</label>
         <select id="targetFolderSelect"></select>
-        <input type="text" id="newItemName" placeholder="Имя файла (style.css) или папки (ui)">
+        <input type="text" id="newItemName" placeholder="Имя файла (app.py) или папки (ui)">
         <div class="grid-3">
           <button type="button" class="btn btn-sec" style="width:100%" onclick="createFolder()">+ Папка</button>
           <button type="button" class="btn" onclick="createFile()">+ Файл</button>
-          <button type="button" class="btn btn-sec" style="width:100%" onclick="document.getElementById('assetImgInput').click()">+ Фото</button>
+          <button type="button" class="btn btn-sec" style="width:100%" onclick="document.getElementById('anyFileInput').click()">+ С телефона</button>
         </div>
-        <input type="file" id="assetImgInput" accept="image/*" style="display:none" onchange="addImageAsset(event)">
+        <input type="file" id="anyFileInput" multiple style="display:none" onchange="uploadFilesToFolder(event)">
       </div>
 
       <div class="card">
@@ -618,15 +641,15 @@
       </div>
     </div>
 
-    <!-- 3. РЕДАКТОР + ПОИСК + UNDO/REDO + БЫСТРЫЕ КЛАВИШИ + ШИФРОВАНИЕ -->
+    <!-- 3. РЕДАКТОР PYCHARM -->
     <div id="tab-editor" class="section">
       <div class="card">
         <div class="card-title">
           <span id="errBadge" style="font-size:13px;">Редактор</span>
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn-mini" id="undoBtn" onclick="undoCode()" title="Отменить">↶</button>
-            <button type="button" class="btn-mini" id="redoBtn" onclick="redoCode()" title="Повторить">↷</button>
-            <button type="button" class="btn-mini" id="searchToggleBtn" onclick="toggleSearchBar()">Поиск</button>
+            <button type="button" class="btn-mini" id="undoBtn" onclick="undoCode()">↶</button>
+            <button type="button" class="btn-mini" id="redoBtn" onclick="redoCode()">↷</button>
+            <button type="button" class="btn-mini" onclick="toggleSearchBar()">Поиск</button>
           </div>
         </div>
 
@@ -647,13 +670,16 @@
           </div>
         </div>
 
-        <!-- ПАНЕЛЬ БЫСТРЫХ КЛАВИШ -->
+        <!-- ПАНЕЛЬ БЫСТРЫХ КЛАВИШ (БЕЗ ЛОЖНЫХ НАЖАТИЙ) -->
         <div id="quickKeysBar" class="quick-keys"></div>
 
         <div id="errPopup" class="err-pop"></div>
         <div class="editor-wrap">
           <div class="gutter" id="lineGutter"></div>
-          <textarea id="codeArea" class="code-ed" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" oninput="onCodeInput()" onscroll="syncScroll()"></textarea>
+          <div class="code-stage">
+            <pre id="codeHighlight" class="code-highlight" aria-hidden="true"></pre>
+            <textarea id="codeArea" class="code-ed" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" oninput="onCodeInput()" onscroll="syncScroll()"></textarea>
+          </div>
         </div>
         <button type="button" class="btn" onclick="saveCurrentCode()">Применить код</button>
         <div id="saveStatus" class="status-box"></div>
@@ -661,12 +687,12 @@
 
       <div class="card">
         <div class="card-title">Шифрование AES-256 / Бинарный код</div>
-        <label>Пароль для шифровки и разбинаривания</label>
+        <label>Пароль</label>
         <input type="password" id="cryptoPass" placeholder="Пароль (можно оставить пустым)">
         <label>Формат</label>
         <select id="cryptoMode">
           <option value="bits">AES-256 + Бинарный (010101...)</option>
-          <option value="compact">AES-256 Компактный (быстрый)</option>
+          <option value="compact">AES-256 Компактный</option>
         </select>
         <div class="grid-2">
           <button type="button" class="btn" onclick="runEncrypt()">Зашифровать</button>
@@ -684,14 +710,14 @@
       </div>
     </div>
 
-    <!-- 4. ИНТЕРАКТИВНЫЙ ПРЕДПРОСМОТР + БРАУЗЕР -->
+    <!-- 4. БЫСТРЫЙ ПРЕДПРОСМОТР + БРАУЗЕР -->
     <div id="tab-preview" class="section">
       <div class="card" id="previewCard">
         <div class="card-title">
           <span>Быстрый предпросмотр</span>
           <div style="display:flex;gap:8px;">
             <button type="button" class="btn btn-sec" onclick="renderLivePreview()">↻</button>
-            <button type="button" class="btn btn-sec" id="fsBtn" onclick="toggleFullscreen()">На весь экран</button>
+            <button type="button" class="btn btn-sec" id="fsBtn" onclick="openNativeFullscreen()">На весь экран</button>
           </div>
         </div>
         <div class="phone-frame">
@@ -699,12 +725,9 @@
         </div>
         <div class="mini-console" id="previewConsole">Готово к запуску...</div>
         <div class="browser-bar">
-          <div class="browser-label">Открыть проект в браузере (Wi-Fi / Локальный сервер):</div>
-          <div class="grid-3">
-            <button type="button" class="btn btn-sec" style="width:100%" onclick="openExternalBrowser('safari')">Safari</button>
-            <button type="button" class="btn btn-sec" style="width:100%" onclick="openExternalBrowser('brave')">Brave</button>
-            <button type="button" class="btn btn-sec" style="width:100%" onclick="openExternalBrowser('chrome')">Chrome</button>
-          </div>
+          <button type="button" class="btn" onclick="openInSystemBrowser()">Перейти в браузер</button>
+          <div class="browser-hint">Для лучшей проверки, если тут что-то не работает</div>
+          <div id="wifiLiveBox" class="wifi-pill"></div>
         </div>
       </div>
     </div>
@@ -713,7 +736,7 @@
     <div id="tab-build" class="section">
       <div class="card">
         <div class="card-title">Сборка IPA на iPhone</div>
-        <p style="font-size:13px;color:var(--muted);margin:0 0 16px;">Упаковывает все папки, файлы, доступ к Wi-Fi и выбранную иконку в готовый <b>.ipa</b>.</p>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 16px;">Упаковывает все папки, файлы, доступ к Wi-Fi, вибрацию и иконку в готовый <b>.ipa</b>.</p>
         <button type="button" class="btn" id="buildBtn" onclick="buildOfflineIPA()">Собрать 1 IPA на телефон</button>
         <div id="buildOutput" class="status-box"></div>
       </div>
@@ -721,7 +744,7 @@
   </div>
 </div>
 
-<!-- НАСТРОЙКИ (iCLOUD + ZIP ПЕРЕНОС) -->
+<!-- НАСТРОЙКИ -->
 <div id="settingsModal" class="overlay">
   <div class="modal">
     <div class="card-title" style="margin-bottom:12px;">
@@ -747,7 +770,7 @@
 
     <div style="border-top:1px solid var(--border);padding-top:14px;">
       <div style="font-weight:700;font-size:14px;margin-bottom:6px;">Перенос всех проектов (.zip)</div>
-      <p>Создаёт ZIP с сегодняшней датой (например, <code>30.11.2026.zip</code>) со всеми проектами для загрузки на другое устройство.</p>
+      <p>Создаёт ZIP с сегодняшней датой (например, <code>30.11.2026.zip</code>) со всеми проектами для переноса на другое устройство.</p>
       <div style="display:flex;flex-direction:column;gap:8px;">
         <button type="button" class="btn" onclick="exportAllProjectsZip()">Выгрузить все проекты (.zip)</button>
         <button type="button" class="btn btn-sec" style="width:100%" onclick="importAllProjectsZip()">Загрузить проекты из (.zip)</button>
@@ -756,7 +779,7 @@
   </div>
 </div>
 
-<!-- ОКНО ПЕРЕИМЕНОВАНИЯ -->
+<!-- ПЕРЕИМЕНОВАНИЕ -->
 <div id="renameModal" class="overlay">
   <div class="modal">
     <h3 id="renameTitle">Переименовать</h3>
@@ -768,7 +791,7 @@
   </div>
 </div>
 
-<!-- ОКНО УВЕДОМЛЕНИЙ -->
+<!-- УВЕДОМЛЕНИЯ -->
 <div id="lcAlertOverlay" class="overlay">
   <div class="modal">
     <h3 id="lcAlertTitle">IPA Студия</h3>
@@ -777,7 +800,7 @@
   </div>
 </div>
 
-<!-- ОКНО ВОССТАНОВЛЕНИЯ ЗАПИСИ -->
+<!-- ВОССТАНОВЛЕНИЕ -->
 <div id="recoveryModal" class="overlay">
   <div class="modal">
     <h3>Найдена запись</h3>
