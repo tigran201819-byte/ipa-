@@ -112,7 +112,7 @@ function makeDefaultIconDataUrl(name) {
 }
 
 function ensureIconFile(proj) {
-  let iconDataUrl = proj.iconBase64 ? ('data:image/png;base64,' + proj.iconBase64) : makeDefaultIconDataUrl(proj.appName);
+  const iconDataUrl = proj.iconBase64 ? ('data:image/png;base64,' + proj.iconBase64) : makeDefaultIconDataUrl(proj.appName);
   proj.iconBase64 = iconDataUrl.split(',')[1];
   const idx = proj.files.findIndex(f => f.path === 'icon/AppIcon.png');
   const fileObj = { path: 'icon/AppIcon.png', lang: 'png', isIcon: true, content: iconDataUrl };
@@ -123,7 +123,7 @@ function ensureIconFile(proj) {
 function toggleTheme() {
   const isLight = document.body.classList.toggle('light');
   document.getElementById('themeBtn').innerText = isLight ? 'Чёрная' : 'Белая';
-  localStorage.setItem(KEY_THEME, isLight ? 'light' : 'dark');
+  try { localStorage.setItem(KEY_THEME, isLight ? 'light' : 'dark'); } catch (e) {}
 }
 
 function showAlert(title, msg) {
@@ -187,7 +187,9 @@ function autoSave() {
   if (f && !f.isIcon) {
     f.content = document.getElementById('codeArea').value;
   }
-  localStorage.setItem(KEY_DRAFT, JSON.stringify(currentProject));
+  try {
+    localStorage.setItem(KEY_DRAFT, JSON.stringify(currentProject));
+  } catch (e) {}
 }
 
 function renderSavedProjects() {
@@ -215,7 +217,7 @@ function openSaved(i) {
 
 function deleteProj(i) {
   savedProjects.splice(i, 1);
-  localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects));
+  try { localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects)); } catch (e) {}
   renderSavedProjects();
 }
 
@@ -224,7 +226,11 @@ function upsertProject(p) {
   const idx = savedProjects.findIndex(x => x.id === p.id);
   if (idx >= 0) savedProjects[idx] = p;
   else savedProjects.unshift(p);
-  localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects));
+  try {
+    localStorage.setItem(KEY_PROJS, JSON.stringify(savedProjects));
+  } catch (e) {
+    showAlert('Память заполнена', 'Проект открыт, но не влез в кэш (лимит 5 МБ). Сохрани его через «В iCloud».');
+  }
 }
 
 function saveProjectToLibrary() {
@@ -319,6 +325,14 @@ function loadIcon(e) {
   e.target.value = '';
 }
 
+function openNativeIPAPicker() {
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
+    window.webkit.messageHandlers.nativeBuilder.postMessage({ action: 'pickIPA' });
+  } else {
+    document.getElementById('ipaExtractInput').click();
+  }
+}
+
 function handleIPAFileUpload(e) {
   const f = e.target.files[0];
   if (!f) return;
@@ -337,23 +351,39 @@ function handleIPAFileUpload(e) {
   e.target.value = '';
 }
 
+function onIPAExtractedB64(b64) {
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const jsonStr = new TextDecoder('utf-8').decode(bytes);
+    onIPAExtracted(jsonStr);
+  } catch (e) {
+    showAlert('Ошибка', 'Не удалось прочитать ответ: ' + e.message);
+  }
+}
+
 function onIPAExtracted(jsonStr) {
-  const res = JSON.parse(jsonStr);
-  if (res.error) return showAlert('LiveContainer', res.error);
-  const p = {
-    id: 'p_' + Date.now(),
-    appName: res.appName,
-    bundleId: res.bundleId,
-    iconBase64: res.iconBase64 || null,
-    pip: [],
-    files: res.files
-  };
-  ensureIconFile(p);
-  upsertProject(p);
-  renderSavedProjects();
-  openWorkspace(p);
-  if (res.warnings && res.warnings.length) {
-    showAlert('LiveContainer', res.warnings.map(w => `• ${w}`).join('<br><br>'));
+  try {
+    const res = JSON.parse(jsonStr);
+    if (res.error) return showAlert('LiveContainer', res.error);
+    const p = {
+      id: 'p_' + Date.now(),
+      appName: res.appName || 'ImportedIPA',
+      bundleId: res.bundleId || 'com.imported.app',
+      iconBase64: res.iconBase64 || null,
+      pip: [],
+      files: res.files || []
+    };
+    ensureIconFile(p);
+    upsertProject(p);
+    renderSavedProjects();
+    openWorkspace(p);
+    if (res.warnings && res.warnings.length) {
+      showAlert('LiveContainer', res.warnings.map(w => `• ${w}`).join('<br><br>'));
+    }
+  } catch (e) {
+    showAlert('Ошибка', 'Сбой разбора IPA: ' + e.message);
   }
 }
 
@@ -591,11 +621,15 @@ function importProjectFromICloud(e) {
   if (!f) return;
   const r = new FileReader();
   r.onload = ev => {
-    const p = JSON.parse(ev.target.result);
-    ensureIconFile(p);
-    upsertProject(p);
-    renderSavedProjects();
-    openWorkspace(p);
+    try {
+      const p = JSON.parse(ev.target.result);
+      ensureIconFile(p);
+      upsertProject(p);
+      renderSavedProjects();
+      openWorkspace(p);
+    } catch (err) {
+      showAlert('Ошибка', 'Не удалось прочитать файл проекта.');
+    }
   };
   r.readAsText(f);
   e.target.value = '';
