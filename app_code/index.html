@@ -3,195 +3,282 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>IPA Студия v4.0</title>
+<title>IPA Студия</title>
 <style>
   :root {
-    --bg: #090512;
-    --card: #140c26;
-    --card-2: #1c1236;
-    --card-border: #2e1e57;
-    --accent: #8b5cf6;
-    --accent-glow: rgba(139, 92, 246, 0.35);
-    --text: #f5f3ff;
-    --muted: #a78bfa;
-    --danger: #ef4444;
-    --success: #10b981;
+    --bg: #000000;
+    --surface: #121214;
+    --surface-2: #1C1C1E;
+    --glass: rgba(18, 18, 20, 0.78);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #FFFFFF;
+    --muted: #8E8E93;
+    --accent: #FFFFFF;
+    --accent-text: #000000;
+    --danger: #FF453A;
+    --success: #30D158;
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  body.light {
+    --bg: #F5F5F7;
+    --surface: #FFFFFF;
+    --surface-2: #E5E5EA;
+    --glass: rgba(245, 245, 247, 0.82);
+    --border: rgba(0, 0, 0, 0.08);
+    --text: #000000;
+    --muted: #6E6E73;
+    --accent: #000000;
+    --accent-text: #FFFFFF;
+    --danger: #FF3B30;
+    --success: #34C759;
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   }
 
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
   body {
     margin: 0;
-    padding: 0;
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
-    padding-bottom: 95px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+    line-height: 1.5;
+    padding-bottom: 96px;
+    transition: background 0.25s ease, color 0.25s ease;
   }
 
+  button, input, select { font-family: inherit; touch-action: manipulation; }
+
   .header {
-    padding: 52px 18px 14px;
-    background: linear-gradient(180deg, #1d1138 0%, var(--bg) 100%);
-    border-bottom: 1px solid var(--card-border);
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    padding: 48px 16px 12px;
+    background: var(--glass);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    position: sticky;
-    top: 0;
-    z-index: 20;
+    gap: 12px;
   }
 
   .header h1 {
     margin: 0;
     font-size: 20px;
     font-weight: 700;
-    background: linear-gradient(90deg, #fff, #c4b5fd);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .header-actions { display: flex; gap: 8px; align-items: center; }
+  .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
-  .badge {
-    background: rgba(16, 185, 129, 0.18);
-    border: 1px solid var(--success);
-    color: #6ee7b7;
-    padding: 4px 10px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .home-btn {
-    background: #231642;
-    border: 1px solid var(--accent);
-    color: #fff;
-    padding: 6px 12px;
-    border-radius: 10px;
-    font-size: 12px;
+  .pill-btn {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-radius: 999px;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.25, 1, 0.5, 1);
   }
+  .pill-btn:active { transform: scale(0.95); }
+
+  .wrap { max-width: 680px; margin: 0 auto; padding: 16px; }
 
   .tabs {
     display: flex;
     gap: 8px;
-    padding: 12px 16px;
+    padding: 12px 16px 4px;
+    max-width: 680px;
+    margin: 0 auto;
     overflow-x: auto;
   }
   .tabs::-webkit-scrollbar { display: none; }
 
   .tab {
-    background: var(--card);
-    border: 1px solid var(--card-border);
+    background: var(--surface);
+    border: 1px solid var(--border);
     color: var(--muted);
-    padding: 9px 13px;
-    border-radius: 12px;
+    padding: 8px 16px;
+    border-radius: 999px;
     font-size: 13px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.25, 1, 0.5, 1);
   }
+  .tab.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .tab:active { transform: scale(0.96); }
 
-  .tab.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-    box-shadow: 0 4px 14px var(--accent-glow);
-  }
-
-  .section { display: none; padding: 0 16px; }
+  .section { display: none; }
   .section.active { display: block; }
 
   .card {
-    background: var(--card);
-    border: 1px solid var(--card-border);
-    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
     padding: 16px;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow);
   }
 
   .card-title {
     font-size: 15px;
     font-weight: 700;
-    color: #ede9fe;
+    letter-spacing: -0.02em;
     margin-bottom: 12px;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
   }
 
-  label {
-    display: block;
-    font-size: 12px;
-    color: var(--muted);
-    margin-bottom: 6px;
-  }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
 
   input[type="text"], select {
     width: 100%;
-    background: #0d071b;
-    border: 1px solid var(--card-border);
+    background: var(--bg);
+    border: 1px solid var(--border);
     border-radius: 12px;
-    color: #fff;
+    color: var(--text);
     padding: 12px;
-    font-size: 14px;
+    font-size: 15px;
     outline: none;
     margin-bottom: 12px;
-    font-family: inherit;
+  }
+  input[type="text"]:focus, select:focus { border-color: var(--text); }
+
+  .btn {
+    width: 100%;
+    background: var(--accent);
+    color: var(--accent-text);
+    border: none;
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  .btn:active { transform: scale(0.97); }
+
+  .btn-sec {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    font-size: 13px;
+    width: auto;
   }
 
-  .editor-wrapper {
+  .btn-del {
+    background: transparent;
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 8px;
+    width: auto;
+    cursor: pointer;
+  }
+  .btn-del:active { transform: scale(0.95); }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  .tpl-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 12px;
+    cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  .tpl-card:active { transform: scale(0.96); border-color: var(--text); }
+  .tpl-ico { font-size: 24px; margin-bottom: 8px; }
+  .tpl-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .tpl-desc { font-size: 12px; color: var(--muted); line-height: 1.35; }
+
+  .row-item {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 8px;
     display: flex;
-    background: #0d071b;
-    border: 1px solid var(--card-border);
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .row-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; cursor: pointer; }
+  .row-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .icon-box {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .icon-box.sm { width: 40px; height: 40px; border-radius: 10px; font-size: 18px; }
+  .icon-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .tag {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 4px 8px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .tag.icon-tag { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+  .editor-wrap {
+    display: flex;
+    background: var(--bg);
+    border: 1px solid var(--border);
     border-radius: 12px;
     overflow: hidden;
     margin-bottom: 12px;
-    height: 260px;
+    height: 280px;
   }
-
-  .line-gutter {
+  .gutter {
     width: 44px;
-    background: #120924;
-    border-right: 1px solid var(--card-border);
+    background: var(--surface-2);
+    border-right: 1px solid var(--border);
     padding: 12px 4px;
     font-family: "SF Mono", Menlo, monospace;
     font-size: 12px;
     line-height: 20px;
-    color: #6d599c;
+    color: var(--muted);
     text-align: right;
     overflow: hidden;
     user-select: none;
     flex-shrink: 0;
   }
-
-  .line-num {
-    height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    padding-right: 4px;
-  }
-
-  .err-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: var(--danger);
-    box-shadow: 0 0 8px var(--danger);
-    display: inline-block;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  textarea.code-editor {
+  .l-num { height: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-right: 4px; }
+  .err-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); cursor: pointer; flex-shrink: 0; }
+  textarea.code-ed {
     flex: 1;
     background: transparent;
     border: none;
-    color: #fff;
-    padding: 12px 10px;
+    color: var(--text);
+    padding: 12px;
     font-family: "SF Mono", Menlo, monospace;
     font-size: 12px;
     line-height: 20px;
@@ -201,1195 +288,294 @@
     overflow: auto;
   }
 
-  .error-popup {
-    background: rgba(239, 68, 68, 0.16);
+  .err-pop {
+    background: rgba(255, 69, 58, 0.14);
     border: 1px solid var(--danger);
     border-radius: 12px;
-    padding: 10px 12px;
+    padding: 12px;
     margin-bottom: 12px;
-    font-size: 12px;
-    color: #fecaca;
+    font-size: 13px;
+    color: var(--danger);
     display: none;
   }
-
-  .btn {
-    width: 100%;
-    background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
-    color: #fff;
-    border: none;
-    padding: 13px;
-    border-radius: 13px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    box-shadow: 0 6px 18px var(--accent-glow);
-  }
-  .btn:active { transform: scale(0.98); }
-
-  .btn-secondary {
-    background: #22163f;
-    border: 1px solid var(--card-border);
-    box-shadow: none;
-    padding: 10px 14px;
-    font-size: 13px;
-    width: auto;
-  }
-
-  .btn-success {
-    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.25);
-  }
-
-  .btn-danger {
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid var(--danger);
-    color: #fca5a5;
-    padding: 6px 10px;
-    font-size: 12px;
-    border-radius: 8px;
-    width: auto;
-    box-shadow: none;
-  }
-
-  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-
-  .tpl-card {
-    background: var(--card-2);
-    border: 1px solid var(--card-border);
-    border-radius: 14px;
-    padding: 12px;
-    cursor: pointer;
-  }
-  .tpl-card:active { transform: scale(0.97); border-color: var(--accent); }
-  .tpl-icon { font-size: 24px; margin-bottom: 6px; }
-  .tpl-name { font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 4px; }
-  .tpl-desc { font-size: 11px; color: var(--muted); line-height: 1.3; }
-
-  .proj-item {
-    background: #0d071b;
-    border: 1px solid var(--card-border);
-    border-radius: 14px;
-    padding: 12px;
-    margin-bottom: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .proj-left { display: flex; align-items: center; gap: 12px; flex: 1; overflow: hidden; cursor: pointer; }
-  .proj-ico {
-    width: 46px;
-    height: 46px;
-    border-radius: 12px;
-    background: #231542;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
-    overflow: hidden;
-    flex-shrink: 0;
-  }
-  .proj-ico img { width: 100%; height: 100%; object-fit: cover; }
-
-  .icon-picker { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
-  .icon-preview {
-    width: 68px;
-    height: 68px;
-    border-radius: 16px;
-    background: #231542;
-    border: 2px dashed var(--accent);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 26px;
-    overflow: hidden;
-    flex-shrink: 0;
-  }
-  .icon-preview img { width: 100%; height: 100%; object-fit: cover; }
-
-  .file-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: #0d071b;
-    border: 1px solid var(--card-border);
-    padding: 10px 12px;
-    border-radius: 12px;
-    margin-bottom: 8px;
-  }
-  .file-info { display: flex; align-items: center; gap: 10px; overflow: hidden; flex: 1; cursor: pointer; }
-  .lang-tag { background: #2e1d59; color: #c4b5fd; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
-  .file-path { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .phone-frame {
     width: 100%;
     height: 460px;
-    border: 4px solid #2e1e57;
-    border-radius: 28px;
+    border: 2px solid var(--border);
+    border-radius: 24px;
     overflow: hidden;
     background: #000;
     position: relative;
   }
-  .phone-notch {
-    width: 110px;
-    height: 20px;
-    background: #2e1e57;
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-    margin: 0 auto;
-  }
   .phone-frame iframe {
     width: 100%;
-    height: calc(100% - 20px);
+    height: 100%;
     border: none;
-    background: #0b0616;
+    display: block;
+    background: #000;
   }
 
-  .lc-alert-overlay {
+  .preview-fullscreen {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.72);
-    backdrop-filter: blur(6px);
+    z-index: 100;
+    background: var(--bg);
+    padding: 48px 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    border-radius: 0;
+  }
+  .preview-fullscreen .phone-frame { flex: 1; height: auto; border-radius: 16px; }
+
+  .mini-console {
+    margin-top: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    max-height: 120px;
+    overflow-y: auto;
+    color: var(--muted);
+  }
+  .log-line { margin-bottom: 4px; word-break: break-word; }
+  .log-err { color: var(--danger); }
+
+  .status-box {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    display: none;
+  }
+
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     display: none;
     align-items: center;
     justify-content: center;
     padding: 24px;
     z-index: 200;
   }
-  .lc-alert-box {
-    background: rgba(32, 24, 52, 0.96);
-    border: 1px solid #4c3585;
-    border-radius: 18px;
-    width: 100%;
-    max-width: 310px;
-    text-align: center;
-    overflow: hidden;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.8);
-  }
-  .lc-alert-body { padding: 18px 16px; }
-  .lc-alert-title { font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 6px; }
-  .lc-alert-msg { font-size: 13px; color: #ddd6fe; line-height: 1.4; max-height: 200px; overflow-y: auto; text-align: left; }
-  .lc-alert-btn {
-    width: 100%;
-    padding: 13px;
-    background: transparent;
-    border: none;
-    border-top: 1px solid #3a2769;
-    color: #a78bfa;
-    font-size: 16px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
-  .modal-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(5, 2, 12, 0.85);
-    backdrop-filter: blur(8px);
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    z-index: 100;
-  }
-  .modal-card {
-    background: #180f2e;
-    border: 1px solid var(--accent);
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 20px;
     padding: 20px;
     width: 100%;
-    max-width: 360px;
+    max-width: 340px;
+    box-shadow: var(--shadow);
   }
-  .modal-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; color: #fff; }
-  .modal-text { font-size: 13px; color: #ddd6fe; margin-bottom: 16px; line-height: 1.4; }
-  .modal-btns { display: flex; flex-direction: column; gap: 10px; }
-
-  .status-box {
-    margin-top: 12px;
-    padding: 12px;
-    border-radius: 12px;
-    background: #0d071b;
-    border: 1px solid var(--card-border);
-    font-size: 13px;
-    color: #ddd6fe;
-    line-height: 1.45;
-    display: none;
-  }
+  .modal h3 { margin: 0 0 8px; font-size: 17px; letter-spacing: -0.02em; }
+  .modal p { margin: 0 0 16px; font-size: 14px; color: var(--muted); }
 </style>
 </head>
 <body>
 
 <div class="header">
   <h1 id="headerTitle">IPA Студия</h1>
-  <div class="header-actions">
-    <button class="home-btn" id="backHomeBtn" style="display:none" onclick="goHome()">← Проекты</button>
-    <span class="badge">OFFLINE</span>
+  <div class="header-right">
+    <button type="button" class="pill-btn" id="backHomeBtn" style="display:none" onclick="goHome()">← Проекты</button>
+    <button type="button" class="pill-btn" id="themeBtn" onclick="toggleTheme()">Белая</button>
   </div>
 </div>
 
 <!-- ГЛАВНОЕ МЕНЮ -->
-<div id="home-screen" class="section active" style="padding-top: 14px;">
-  <div class="card">
-    <div class="card-title">
-      <span>Мои IPA проекты</span>
-      <button class="btn btn-secondary" onclick="useTemplate('blank')">+ Создать</button>
+<div id="home-screen" class="section active">
+  <div class="wrap">
+    <div class="card">
+      <div class="card-title">
+        <span>Мои IPA проекты</span>
+        <button type="button" class="btn btn-sec" onclick="useTemplate('blank')">+ Новый</button>
+      </div>
+      <div id="savedProjectsList"></div>
     </div>
-    <div id="savedProjectsList"></div>
-  </div>
 
-  <div class="card">
-    <div class="card-title">Распаковать свой или чужой .IPA</div>
-    <p style="font-size: 12px; color: var(--muted); margin-top: 0;">
-      Загрузи любой <b>.ipa</b> файл с телефона: студия вытащит из него название, иконку, Info.plist и весь открытый исходный код для редактирования.
-    </p>
-    <input type="file" id="ipaExtractInput" accept=".ipa" style="display:none" onchange="handleIPAFileUpload(event)">
-    <button class="btn" onclick="document.getElementById('ipaExtractInput').click()">📦 Открыть и разобрать .IPA</button>
-  </div>
+    <div class="card">
+      <div class="card-title">Распаковать .IPA</div>
+      <input type="file" id="ipaExtractInput" accept=".ipa" style="display:none" onchange="handleIPAFileUpload(event)">
+      <button type="button" class="btn" onclick="document.getElementById('ipaExtractInput').click()">Открыть и разобрать .IPA</button>
+    </div>
 
-  <div class="card">
-    <div class="card-title">Заготовки IPA приложений</div>
-    <div class="grid-2">
-      <div class="tpl-card" onclick="useTemplate('turniki')">
-        <div class="tpl-icon">🤸‍♂️</div>
-        <div class="tpl-name">Турники 2D (Игра)</div>
-        <div class="tpl-desc">Аркада с раскачкой на турниках и прыжками</div>
-      </div>
-      <div class="tpl-card" onclick="useTemplate('blank')">
-        <div class="tpl-icon">🟣</div>
-        <div class="tpl-name">Базовый IPA каркас</div>
-        <div class="tpl-desc">Чистое приложение с тёмным фиолетовым UI</div>
-      </div>
-      <div class="tpl-card" onclick="useTemplate('python')">
-        <div class="tpl-icon">🐍</div>
-        <div class="tpl-name">IPA + Python / pip</div>
-        <div class="tpl-desc">Скрипты и список библиотек requirements.txt</div>
-      </div>
-      <div class="tpl-card" onclick="useTemplate('tool')">
-        <div class="tpl-icon">🛠</div>
-        <div class="tpl-name">IPA Утилита / Трекер</div>
-        <div class="tpl-desc">Хранилище заметок и данных внутри iOS</div>
+    <div class="card">
+      <div class="card-title">Заготовки приложений</div>
+      <div class="grid-2">
+        <div class="tpl-card" onclick="useTemplate('turniki')">
+          <div class="tpl-ico">🤸‍♂️</div>
+          <div class="tpl-name">Турники 2D</div>
+          <div class="tpl-desc">Раскачка и прыжки по перекладинам</div>
+        </div>
+        <div class="tpl-card" onclick="useTemplate('blank')">
+          <div class="tpl-ico">◻️</div>
+          <div class="tpl-name">Базовый IPA</div>
+          <div class="tpl-desc">Чистый каркас + иконка в папке</div>
+        </div>
+        <div class="tpl-card" onclick="useTemplate('python')">
+          <div class="tpl-ico">🐍</div>
+          <div class="tpl-name">Python + pip</div>
+          <div class="tpl-desc">Скрипт и requirements.txt</div>
+        </div>
+        <div class="tpl-card" onclick="useTemplate('tool')">
+          <div class="tpl-ico">📝</div>
+          <div class="tpl-name">Утилита</div>
+          <div class="tpl-desc">Заметки с локальным сохранением</div>
+        </div>
       </div>
     </div>
-  </div>
 
-  <div class="card">
-    <div class="card-title">Резервные копии (iCloud Drive)</div>
-    <input type="file" id="importProjInput" accept=".ipaproj,.json" style="display:none" onchange="importProjectFromICloud(event)">
-    <button class="btn btn-secondary" style="width:100%" onclick="document.getElementById('importProjInput').click()">☁️ Загрузить проект (.ipaproj) из iCloud</button>
+    <div class="card">
+      <div class="card-title">Синхронизация (iCloud Drive)</div>
+      <input type="file" id="importProjInput" accept=".ipaproj,.json" style="display:none" onchange="importProjectFromICloud(event)">
+      <button type="button" class="btn btn-sec" style="width:100%" onclick="document.getElementById('importProjInput').click()">Загрузить проект (.ipaproj)</button>
+    </div>
   </div>
 </div>
 
 <!-- РАБОЧАЯ СТУДИЯ -->
 <div id="workspace-screen" style="display:none;">
   <div class="tabs">
-    <div class="tab active" onclick="switchTab('project', this)">1. Иконка и имя</div>
-    <div class="tab" onclick="switchTab('files', this)">2. Файлы IPA</div>
-    <div class="tab" onclick="switchTab('editor', this)">3. Код и ошибки</div>
-    <div class="tab" onclick="switchTab('preview', this)">4. Предпросмотр</div>
-    <div class="tab" onclick="switchTab('build', this)">5. Собрать IPA</div>
+    <button type="button" class="tab active" onclick="switchTab('project', this)">1. Иконка</button>
+    <button type="button" class="tab" onclick="switchTab('files', this)">2. Файлы</button>
+    <button type="button" class="tab" onclick="switchTab('editor', this)">3. Код</button>
+    <button type="button" class="tab" onclick="switchTab('preview', this)">4. Вид</button>
+    <button type="button" class="tab" onclick="switchTab('build', this)">5. Сборка</button>
   </div>
 
-  <!-- 1. НАСТРОЙКИ -->
-  <div id="tab-project" class="section active">
-    <div class="card">
-      <div class="card-title">Иконка и параметры IPA</div>
-      <div class="icon-picker">
-        <div class="icon-preview" id="iconPreview">📁</div>
-        <div style="flex:1">
-          <label>Картинка приложения (обновляется в IPA)</label>
-          <input type="file" id="iconInput" accept="image/*" style="display:none" onchange="loadIcon(event)">
-          <button class="btn btn-secondary" onclick="document.getElementById('iconInput').click()">Сменить фото</button>
-        </div>
-      </div>
-
-      <label>Название приложения на экране iPhone</label>
-      <input type="text" id="appName" oninput="updateCurrentProjectMeta()">
-
-      <label>Bundle ID (уникальный идентификатор)</label>
-      <input type="text" id="bundleId" oninput="updateCurrentProjectMeta()">
-
-      <div class="grid-2">
-        <button class="btn btn-success" onclick="saveProjectToLibrary()">💾 Сохранить</button>
-        <button class="btn btn-secondary" style="width:100%" onclick="exportToICloud()">☁️ В iCloud</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 2. ФАЙЛЫ И ПАПКИ -->
-  <div id="tab-files" class="section">
-    <div class="card">
-      <div class="card-title">Добавить файл в IPA</div>
-      <label>Путь и имя (папка через /)</label>
-      <input type="text" id="newFilePath" placeholder="Например: game/engine.js или core/main.py">
-      
-      <label>Формат</label>
-      <select id="newFileLang">
-        <option value="html">HTML</option>
-        <option value="js">JavaScript</option>
-        <option value="css">CSS</option>
-        <option value="py">Python</option>
-        <option value="json">JSON</option>
-        <option value="lua">Lua</option>
-      </select>
-
-      <button class="btn" onclick="createFile()">+ Добавить файл</button>
-    </div>
-
-    <div class="card">
-      <div class="card-title">
-        <span>Содержимое пакета</span>
-        <span id="fileCount" style="color: var(--muted); font-size: 12px;"></span>
-      </div>
-      <div id="fileList"></div>
-    </div>
-  </div>
-
-  <!-- 3. КОД И КРАСНЫЕ ТОЧКИ ОШИБОК -->
-  <div id="tab-editor" class="section">
-    <div class="card">
-      <div class="card-title">
-        <span>Редактор кода</span>
-        <span id="errCounterBadge" style="font-size:12px; color:#fca5a5;"></span>
-      </div>
-      <label>Файл</label>
-      <select id="editorFileSelect" onchange="openFileInEditor()"></select>
-
-      <div id="errorDetailPopup" class="error-popup"></div>
-
-      <div class="editor-wrapper">
-        <div class="line-gutter" id="lineGutter"></div>
-        <textarea id="codeArea" class="code-editor" spellcheck="false"
-          oninput="onCodeInput()"
-          onscroll="syncScroll()"></textarea>
-      </div>
-
-      <div style="display:flex; gap:10px;">
-        <button class="btn" onclick="saveCurrentCode()">Применить код</button>
-        <button class="btn btn-secondary" onclick="document.getElementById('codeFileInput').click()">Импорт</button>
-        <input type="file" id="codeFileInput" style="display:none" onchange="handleCodeUpload(event)">
-      </div>
-      <div id="saveStatus" class="status-box"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Пакеты Python (pip)</div>
-      <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <input type="text" id="pipInput" placeholder="Имя пакета (например: requests)" style="margin-bottom:0;">
-        <button class="btn btn-secondary" onclick="addPipPackage()">+ Добавить</button>
-      </div>
-      <div id="pipList" style="font-size:12px; color:#c4b5fd;"></div>
-    </div>
-  </div>
-
-  <!-- 4. ПРЕДПРОСМОТР -->
-  <div id="tab-preview" class="section">
-    <div class="card">
-      <div class="card-title">
-        <span>Предпросмотр приложения</span>
-        <button class="btn btn-secondary" onclick="renderLivePreview()">↻ Перезапустить</button>
-      </div>
-      <div class="phone-frame">
-        <div class="phone-notch"></div>
-        <iframe id="previewFrame" sandbox="allow-scripts allow-same-origin"></iframe>
-      </div>
-    </div>
-  </div>
-
-  <!-- 5. СБОРКА IPA -->
-  <div id="tab-build" class="section">
-    <div class="card">
-      <div class="card-title">Сборка IPA на устройстве</div>
-      <p style="font-size: 13px; color: #ddd6fe; margin-top: 0; line-height: 1.4;">
-        Собирает автономный <b>.ipa</b> файл с вашей новой картинкой, названием и кодом без интернета.
-      </p>
-      <button class="btn" id="buildBtn" onclick="buildOfflineIPA()">Собрать 1 IPA на телефон</button>
-      <div id="buildOutput" class="status-box"></div>
-    </div>
-  </div>
-</div>
-
-<!-- СООБЩЕНИЕ В СТИЛЕ LIVECONTAINER -->
-<div id="lcAlertOverlay" class="lc-alert-overlay">
-  <div class="lc-alert-box">
-    <div class="lc-alert-body">
-      <div class="lc-alert-title" id="lcAlertTitle">LiveContainer</div>
-      <div class="lc-alert-msg" id="lcAlertMsg"></div>
-    </div>
-    <button class="lc-alert-btn" onclick="document.getElementById('lcAlertOverlay').style.display='none'">OK</button>
-  </div>
-</div>
-
-<!-- МОДАЛЬНОЕ ОКНО ВОССТАНОВЛЕНИЯ -->
-<div id="recoveryModal" class="modal-overlay">
-  <div class="modal-card">
-    <div class="modal-title">Найдена несохранённая запись</div>
-    <div class="modal-text" id="recoveryDesc"></div>
-    <div class="modal-btns">
-      <button class="btn btn-success" onclick="handleRecovery(1)">1. Сохранить в проекты</button>
-      <button class="btn" onclick="handleRecovery(2)">2. Продолжить работу</button>
-      <button class="btn btn-danger" style="width:100%; padding:12px;" onclick="handleRecovery(3)">3. Удалить запись</button>
-    </div>
-  </div>
-</div>
-
-<script>
-  const STORAGE_PROJECTS_KEY = 'ipa_studio_projects_v4';
-  const STORAGE_DRAFT_KEY = 'ipa_studio_autosave_draft_v4';
-
-  let savedProjects = JSON.parse(localStorage.getItem(STORAGE_PROJECTS_KEY) || '[]');
-  let currentProject = null;
-  let currentLineErrors = {};
-
-  const TURNIKI_GAME_HTML = `<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<style>
-  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-  body { margin: 0; background: #090512; overflow: hidden; font-family: -apple-system, sans-serif; color: #fff; }
-  canvas { display: block; width: 100vw; height: 100vh; }
-  #hud { position: fixed; top: 18px; left: 18px; right: 18px; display: flex; justify-content: space-between; pointer-events: none; font-weight: 700; font-size: 18px; }
-  .pill { background: rgba(20, 12, 38, 0.85); border: 1px solid #8b5cf6; padding: 8px 14px; border-radius: 14px; color: #ddd6fe; }
-  #hint { position: fixed; bottom: 26px; width: 100%; text-align: center; color: #a78bfa; font-size: 14px; pointer-events: none; }
-</style>
-</head>
-<body>
-<div id="hud">
-  <div class="pill">Турники: <span id="score">0</span></div>
-  <div class="pill">Рекорд: <span id="best">0</span></div>
-</div>
-<div id="hint">Нажми на экран, чтобы отпустить турник и прыгнуть!</div>
-<canvas id="c"></canvas>
-<script>
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
-let W, H;
-function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
-window.addEventListener('resize', resize);
-resize();
-
-let score = 0;
-let best = Number(localStorage.getItem('turniki_best') || 0);
-document.getElementById('best').innerText = best;
-
-let bars = [];
-let camX = 0;
-const ROPE_LEN = 78;
-const GRAVITY = 0.42;
-
-const player = {
-  x: 120, y: 200, vx: 0, vy: 0,
-  grabbedBar: null,
-  angle: 0,
-  angVel: 0.065,
-  radius: 13
-};
-
-function spawnBar(x) {
-  const minY = H * 0.24;
-  const maxY = H * 0.56;
-  bars.push({
-    x: x,
-    y: minY + Math.random() * (maxY - minY),
-    passed: false
-  });
-}
-
-function resetGame() {
-  score = 0;
-  document.getElementById('score').innerText = 0;
-  bars = [];
-  for (let i = 0; i < 8; i++) spawnBar(130 + i * 195);
-  player.grabbedBar = bars[0];
-  player.angle = -0.8;
-  player.angVel = 0.068;
-  player.vx = 0;
-  player.vy = 0;
-  camX = 0;
-}
-
-function jumpOrGrab() {
-  if (player.grabbedBar) {
-    const tangentSpeed = player.angVel * ROPE_LEN * 1.38;
-    player.vx = Math.cos(player.angle) * tangentSpeed + 2.2;
-    player.vy = -Math.abs(Math.sin(player.angle) * tangentSpeed) - 6.8;
-    player.grabbedBar = null;
-  }
-}
-
-window.addEventListener('touchstart', (e) => { e.preventDefault(); jumpOrGrab(); }, { passive: false });
-window.addEventListener('mousedown', jumpOrGrab);
-
-resetGame();
-
-function update() {
-  if (player.grabbedBar) {
-    const gravityForce = -0.0038 * Math.sin(player.angle);
-    player.angVel += gravityForce;
-    if (Math.abs(player.angVel) < 0.055 && Math.abs(player.angle) < 0.2) {
-      player.angVel = player.angVel >= 0 ? 0.065 : -0.065;
-    }
-    player.angle += player.angVel;
-    player.x = player.grabbedBar.x + Math.sin(player.angle) * ROPE_LEN;
-    player.y = player.grabbedBar.y + Math.cos(player.angle) * ROPE_LEN;
-  } else {
-    player.vy += GRAVITY;
-    player.x += player.vx;
-    player.y += player.vy;
-
-    for (let b of bars) {
-      const dx = player.x - b.x;
-      const dy = player.y - b.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= ROPE_LEN + 10 && player.vy > -3 && !b.passed) {
-        bars.forEach(prev => { if (prev.x < b.x) prev.passed = true; });
-        player.grabbedBar = b;
-        player.angle = Math.atan2(dx, dy);
-        player.angVel = (player.vx * Math.cos(player.angle)) / ROPE_LEN;
-        if (Math.abs(player.angVel) < 0.05) player.angVel = 0.06;
-        score++;
-        document.getElementById('score').innerText = score;
-        if (score > best) {
-          best = score;
-          localStorage.setItem('turniki_best', best);
-          document.getElementById('best').innerText = best;
-        }
-        break;
-      }
-    }
-
-    if (player.y > H + 60) resetGame();
-  }
-
-  const lastBar = bars[bars.length - 1];
-  if (lastBar && lastBar.x - camX < W + 250) {
-    spawnBar(lastBar.x + 175 + Math.random() * 65);
-  }
-
-  const targetCam = player.x - W * 0.28;
-  camX += (targetCam - camX) * 0.1;
-}
-
-function draw() {
-  ctx.fillStyle = '#090512';
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.strokeStyle = '#170d2e';
-  ctx.lineWidth = 1;
-  const grid = 50;
-  const offsetX = -(camX % grid);
-  for (let x = offsetX; x < W; x += grid) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-  }
-
-  ctx.save();
-  ctx.translate(-camX, 0);
-
-  for (let b of bars) {
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, ROPE_LEN, 0, Math.PI * 2);
-    ctx.strokeStyle = b === player.grabbedBar ? 'rgba(139, 92, 246, 0.35)' : 'rgba(167, 139, 250, 0.12)';
-    ctx.setLineDash([5, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = b === player.grabbedBar ? '#10b981' : '#a78bfa';
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#fff';
-    ctx.stroke();
-  }
-
-  if (player.grabbedBar) {
-    ctx.beginPath();
-    ctx.moveTo(player.grabbedBar.x, player.grabbedBar.y);
-    ctx.lineTo(player.x, player.y);
-    ctx.strokeStyle = '#c4b5fd';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-  }
-
-  ctx.beginPath();
-  ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-  ctx.fillStyle = '#8b5cf6';
-  ctx.shadowColor = '#8b5cf6';
-  ctx.shadowBlur = 16;
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = '#fff';
-  ctx.stroke();
-
-  ctx.restore();
-  requestAnimationFrame(() => { update(); draw(); });
-}
-draw();
-<\/script>
-</body>
-</html>`;
-
-  const TEMPLATES = {
-    turniki: {
-      appName: 'Turniki2D',
-      bundleId: 'com.tigran.turniki.' + Math.floor(Math.random()*900+100),
-      pip: [],
-      files: [{ path: 'index.html', lang: 'html', content: TURNIKI_GAME_HTML }]
-    },
-    blank: {
-      appName: 'PurpleApp',
-      bundleId: 'com.tigran.app.' + Math.floor(Math.random()*900+100),
-      pip: [],
-      files: [{
-        path: 'index.html',
-        lang: 'html',
-        content: '<!DOCTYPE html>\n<html lang="ru">\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n  <style>\n    body { background: #0b0616; color: #fff; font-family: -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }\n    h1 { color: #a78bfa; }\n  </style>\n</head>\n<body>\n  <h1>Новое приложение</h1>\n</body>\n</html>'
-      }]
-    },
-    python: {
-      appName: 'PyApp',
-      bundleId: 'com.tigran.pyapp.' + Math.floor(Math.random()*900+100),
-      pip: ['micropip'],
-      files: [
-        {
-          path: 'index.html',
-          lang: 'html',
-          content: '<!DOCTYPE html>\n<html lang="ru">\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n</head>\n<body style="background:#0b0616;color:#fff;font-family:sans-serif;padding:20px;">\n  <h2>Python модуль</h2>\n</body>\n</html>'
-        },
-        { path: 'main.py', lang: 'py', content: 'def main():\n    return "OK"\n' }
-      ]
-    },
-    tool: {
-      appName: 'NotesIPA',
-      bundleId: 'com.tigran.notes.' + Math.floor(Math.random()*900+100),
-      pip: [],
-      files: [{
-        path: 'index.html',
-        lang: 'html',
-        content: '<!DOCTYPE html>\n<html lang="ru">\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n</head>\n<body style="background:#0b0616;color:#fff;font-family:sans-serif;padding:20px;">\n  <h2>Заметки iOS</h2>\n</body>\n</html>'
-      }]
-    }
-  };
-
-  function showLiveContainerAlert(title, htmlMessage) {
-    document.getElementById('lcAlertTitle').innerText = title;
-    document.getElementById('lcAlertMsg').innerHTML = htmlMessage;
-    document.getElementById('lcAlertOverlay').style.display = 'flex';
-  }
-
-  window.addEventListener('DOMContentLoaded', () => {
-    renderSavedProjects();
-    const rawDraft = localStorage.getItem(STORAGE_DRAFT_KEY);
-    if (rawDraft) {
-      try {
-        const draft = JSON.parse(rawDraft);
-        document.getElementById('recoveryDesc').innerText =
-          `У вас есть запись «${draft.appName || 'Проект'}». Выберите действие:`;
-        document.getElementById('recoveryModal').style.display = 'flex';
-      } catch (e) {
-        localStorage.removeItem(STORAGE_DRAFT_KEY);
-      }
-    }
-  });
-
-  function handleRecovery(choice) {
-    const modal = document.getElementById('recoveryModal');
-    const rawDraft = localStorage.getItem(STORAGE_DRAFT_KEY);
-    if (!rawDraft) { modal.style.display = 'none'; return; }
-    const draft = JSON.parse(rawDraft);
-
-    if (choice === 1) {
-      upsertProject(draft);
-      localStorage.removeItem(STORAGE_DRAFT_KEY);
-      modal.style.display = 'none';
-      renderSavedProjects();
-    } else if (choice === 2) {
-      modal.style.display = 'none';
-      openWorkspace(draft);
-    } else if (choice === 3) {
-      localStorage.removeItem(STORAGE_DRAFT_KEY);
-      modal.style.display = 'none';
-    }
-  }
-
-  function autoSaveDraft() {
-    if (!currentProject) return;
-    const idx = document.getElementById('editorFileSelect').value;
-    if (currentProject.files[idx]) {
-      currentProject.files[idx].content = document.getElementById('codeArea').value;
-    }
-    localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(currentProject));
-  }
-
-  function renderSavedProjects() {
-    const container = document.getElementById('savedProjectsList');
-    if (savedProjects.length === 0) {
-      container.innerHTML = '<div style="font-size:13px; color:var(--muted); text-align:center; padding:10px;">Нет сохранённых проектов. Выбери заготовку ниже или загрузи свой .IPA.</div>';
-      return;
-    }
-    container.innerHTML = '';
-    savedProjects.forEach((p, idx) => {
-      const iconHtml = p.iconBase64 ? `<img src="data:image/png;base64,${p.iconBase64}">` : '📱';
-      container.innerHTML += `
-        <div class="proj-item">
-          <div class="proj-left" onclick="openSavedProject(${idx})">
-            <div class="proj-ico">${iconHtml}</div>
-            <div style="overflow:hidden;">
-              <div style="font-size:14px; font-weight:700; color:#fff;">${p.appName}</div>
-              <div style="font-size:11px; color:var(--muted);">${p.bundleId} • ${p.files.length} файл.</div>
-            </div>
+  <div class="wrap">
+    <!-- 1. ИКОНКА И НАСТРОЙКИ -->
+    <div id="tab-project" class="section active">
+      <div class="card">
+        <div class="card-title">Иконка и имя приложения</div>
+        <div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;">
+          <div class="icon-box" id="iconPreview">◻️</div>
+          <div style="flex:1">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Сохраняется в <code>icon/AppIcon.png</code></div>
+            <input type="file" id="iconInput" accept="image/*" style="display:none" onchange="loadIcon(event)">
+            <button type="button" class="btn btn-sec" onclick="document.getElementById('iconInput').click()">Выбрать фото</button>
           </div>
-          <button class="btn-danger" onclick="deleteSavedProject(${idx})">Удалить</button>
         </div>
-      `;
-    });
-  }
+        <label>Название приложения</label>
+        <input type="text" id="appName" oninput="updateMeta()">
+        <label>Bundle ID</label>
+        <input type="text" id="bundleId" oninput="updateMeta()">
+        <div class="grid-2">
+          <button type="button" class="btn" onclick="saveProjectToLibrary()">Сохранить</button>
+          <button type="button" class="btn btn-sec" style="width:100%" onclick="exportToICloud()">В iCloud</button>
+        </div>
+      </div>
+    </div>
 
-  function useTemplate(key) {
-    const tpl = JSON.parse(JSON.stringify(TEMPLATES[key]));
-    tpl.id = 'proj_' + Date.now();
-    tpl.iconBase64 = null;
-    openWorkspace(tpl);
-    autoSaveDraft();
-  }
+    <!-- 2. ФАЙЛЫ -->
+    <div id="tab-files" class="section">
+      <div class="card">
+        <div class="card-title">Создать файл в пакете</div>
+        <input type="text" id="newFilePath" placeholder="Путь (например: ui/style.css)">
+        <select id="newFileLang">
+          <option value="html">HTML</option>
+          <option value="js">JavaScript</option>
+          <option value="css">CSS</option>
+          <option value="py">Python</option>
+          <option value="json">JSON</option>
+        </select>
+        <button type="button" class="btn" onclick="createFile()">+ Добавить файл</button>
+      </div>
+      <div class="card">
+        <div class="card-title">
+          <span>Файлы внутри IPA</span>
+          <span id="fileCount" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+        <div id="fileList"></div>
+      </div>
+    </div>
 
-  function openSavedProject(idx) {
-    openWorkspace(JSON.parse(JSON.stringify(savedProjects[idx])));
-  }
+    <!-- 3. РЕДАКТОР КОДА -->
+    <div id="tab-editor" class="section">
+      <div class="card">
+        <div class="card-title">
+          <span>Редактор кода</span>
+          <span id="errBadge" style="font-size:12px;color:var(--danger)"></span>
+        </div>
+        <select id="editorFileSelect" onchange="openFileInEditor()"></select>
+        <div id="errPopup" class="err-pop"></div>
+        <div class="editor-wrap">
+          <div class="gutter" id="lineGutter"></div>
+          <textarea id="codeArea" class="code-ed" spellcheck="false" oninput="onCodeInput()" onscroll="syncScroll()"></textarea>
+        </div>
+        <button type="button" class="btn" onclick="saveCurrentCode()">Применить код</button>
+        <div id="saveStatus" class="status-box"></div>
+      </div>
 
-  function deleteSavedProject(idx) {
-    savedProjects.splice(idx, 1);
-    localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(savedProjects));
-    renderSavedProjects();
-  }
+      <div class="card">
+        <div class="card-title">Пакеты Python (pip)</div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input type="text" id="pipInput" placeholder="Имя пакета..." style="margin:0">
+          <button type="button" class="btn btn-sec" onclick="addPip()">+</button>
+        </div>
+        <div id="pipList" style="font-size:13px;color:var(--muted)"></div>
+      </div>
+    </div>
 
-  function upsertProject(proj) {
-    if (!proj.id) proj.id = 'proj_' + Date.now();
-    const existingIdx = savedProjects.findIndex(p => p.id === proj.id);
-    if (existingIdx >= 0) savedProjects[existingIdx] = proj;
-    else savedProjects.unshift(proj);
-    localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(savedProjects));
-  }
-
-  function saveProjectToLibrary() {
-    if (!currentProject) return;
-    upsertProject(currentProject);
-    localStorage.removeItem(STORAGE_DRAFT_KEY);
-    renderSavedProjects();
-    showLiveContainerAlert('Сохранено', `Проект «${currentProject.appName}» сохранён в список.`);
-  }
-
-  function openWorkspace(proj) {
-    currentProject = proj;
-    const frame = document.getElementById('previewFrame');
-    if (frame) frame.srcdoc = '';
-
-    document.getElementById('home-screen').style.display = 'none';
-    document.getElementById('workspace-screen').style.display = 'block';
-    document.getElementById('backHomeBtn').style.display = 'inline-block';
-    document.getElementById('headerTitle').innerText = proj.appName;
-
-    document.getElementById('appName').value = proj.appName;
-    document.getElementById('bundleId').value = proj.bundleId;
-    document.getElementById('iconPreview').innerHTML = proj.iconBase64
-      ? `<img src="data:image/png;base64,${proj.iconBase64}">`
-      : '📁';
-
-    document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', i === 0));
-    document.querySelectorAll('#workspace-screen .section').forEach((s, i) => s.classList.toggle('active', i === 0));
-
-    renderFiles();
-    updateEditorSelect();
-    renderPipList();
-  }
-
-  function goHome() {
-    autoSaveDraft();
-    const frame = document.getElementById('previewFrame');
-    if (frame) frame.srcdoc = '';
-
-    document.getElementById('workspace-screen').style.display = 'none';
-    document.getElementById('home-screen').style.display = 'block';
-    document.getElementById('backHomeBtn').style.display = 'none';
-    document.getElementById('headerTitle').innerText = 'IPA Студия';
-    renderSavedProjects();
-  }
-
-  function updateCurrentProjectMeta() {
-    if (!currentProject) return;
-    currentProject.appName = document.getElementById('appName').value.trim() || 'CustomApp';
-    currentProject.bundleId = document.getElementById('bundleId').value.trim() || 'com.custom.app';
-    document.getElementById('headerTitle').innerText = currentProject.appName;
-    autoSaveDraft();
-  }
-
-  function switchTab(name, el) {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('#workspace-screen .section').forEach(s => s.classList.remove('active'));
-    el.classList.add('active');
-    document.getElementById('tab-' + name).classList.add('active');
-    if (name === 'files') renderFiles();
-    if (name === 'editor') updateEditorSelect();
-    if (name === 'preview') renderLivePreview();
-  }
-
-  function loadIcon(e) {
-    const file = e.target.files[0];
-    if (!file || !currentProject) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const img = new Image();
-      img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = 512;
-        c.height = 512;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, 512, 512);
-        const pngDataUrl = c.toDataURL('image/png');
-        document.getElementById('iconPreview').innerHTML = `<img src="${pngDataUrl}">`;
-        currentProject.iconBase64 = pngDataUrl.split(',')[1];
-        autoSaveDraft();
-      };
-      img.src = evt.target.result;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function handleIPAFileUpload(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const b64 = evt.target.result.split(',')[1];
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-        window.webkit.messageHandlers.nativeBuilder.postMessage({
-          action: 'parseIPA',
-          data: b64
-        });
-      } else {
-        showLiveContainerAlert('LiveContainer', 'Распаковка IPA доступна только внутри iOS-приложения.');
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  }
-
-  function onIPAExtracted(jsonStr) {
-    try {
-      const res = JSON.parse(jsonStr);
-      if (res.error) {
-        showLiveContainerAlert('LiveContainer', res.error);
-        return;
-      }
-
-      const newProj = {
-        id: 'proj_' + Date.now(),
-        appName: res.appName || 'ImportedIPA',
-        bundleId: res.bundleId || 'com.imported.app',
-        iconBase64: res.iconBase64 || null,
-        pip: [],
-        files: res.files || []
-      };
-
-      upsertProject(newProj);
-      renderSavedProjects();
-      openWorkspace(newProj);
-
-      if (res.warnings && res.warnings.length > 0) {
-        const listHtml = res.warnings.map(w => `• ${w}`).join('<br><br>');
-        showLiveContainerAlert('LiveContainer — Отчёт расшифровки', listHtml);
-      }
-    } catch (err) {
-      showLiveContainerAlert('LiveContainer', 'Ошибка разбора пакета: ' + err.message);
-    }
-  }
-
-  function renderFiles() {
-    if (!currentProject) return;
-    const list = document.getElementById('fileList');
-    document.getElementById('fileCount').innerText = currentProject.files.length + ' шт.';
-    list.innerHTML = '';
-    currentProject.files.forEach((f, idx) => {
-      list.innerHTML += `
-        <div class="file-item">
-          <div class="file-info" onclick="jumpToEdit(${idx})">
-            <span class="lang-tag">${f.lang}</span>
-            <span class="file-path">${f.path}</span>
+    <!-- 4. ИНТЕРАКТИВНЫЙ ПРЕДПРОСМОТР -->
+    <div id="tab-preview" class="section">
+      <div class="card" id="previewCard">
+        <div class="card-title">
+          <span>Интерактивный вид</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-sec" onclick="renderLivePreview()">↻</button>
+            <button type="button" class="btn btn-sec" id="fsBtn" onclick="toggleFullscreen()">На весь экран</button>
           </div>
-          <button class="btn-danger" onclick="deleteFile(${idx})">Удалить</button>
         </div>
-      `;
-    });
-  }
+        <div class="phone-frame">
+          <iframe id="previewFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"></iframe>
+        </div>
+        <div class="mini-console" id="previewConsole">Консоль готова...</div>
+      </div>
+    </div>
 
-  function createFile() {
-    const path = document.getElementById('newFilePath').value.trim().replace(/^\/+/, '');
-    const lang = document.getElementById('newFileLang').value;
-    if (!path) return;
-    currentProject.files.push({ path, lang, content: '// Файл: ' + path + '\n' });
-    document.getElementById('newFilePath').value = '';
-    renderFiles();
-    updateEditorSelect();
-    autoSaveDraft();
-  }
+    <!-- 5. СБОРКА -->
+    <div id="tab-build" class="section">
+      <div class="card">
+        <div class="card-title">Сборка IPA на iPhone</div>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 16px;">Упаковывает все файлы и <code>icon/AppIcon.png</code> в готовый <b>.ipa</b> без интернета.</p>
+        <button type="button" class="btn" id="buildBtn" onclick="buildOfflineIPA()">Собрать 1 IPA на телефон</button>
+        <div id="buildOutput" class="status-box"></div>
+      </div>
+    </div>
+  </div>
+</div>
 
-  function deleteFile(idx) {
-    if (currentProject.files[idx].path === 'index.html') return;
-    currentProject.files.splice(idx, 1);
-    renderFiles();
-    updateEditorSelect();
-    autoSaveDraft();
-  }
+<!-- ОКНО УВЕДОМЛЕНИЙ -->
+<div id="lcAlertOverlay" class="overlay">
+  <div class="modal">
+    <h3 id="lcAlertTitle">LiveContainer</h3>
+    <div id="lcAlertMsg" style="font-size:13px;color:var(--muted);margin-bottom:16px;max-height:200px;overflow:auto;"></div>
+    <button type="button" class="btn" onclick="closeAlert()">OK</button>
+  </div>
+</div>
 
-  function jumpToEdit(idx) {
-    document.querySelectorAll('.tab')[2].click();
-    document.getElementById('editorFileSelect').value = idx;
-    openFileInEditor();
-  }
+<!-- ОКНО ВОССТАНОВЛЕНИЯ ЗАПИСИ -->
+<div id="recoveryModal" class="overlay">
+  <div class="modal">
+    <h3>Найдена запись</h3>
+    <p id="recoveryDesc"></p>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button type="button" class="btn" onclick="handleRecovery(1)">1. Сохранить в проекты</button>
+      <button type="button" class="btn btn-sec" style="width:100%" onclick="handleRecovery(2)">2. Продолжить</button>
+      <button type="button" class="btn-del" style="width:100%;padding:12px;" onclick="handleRecovery(3)">3. Удалить</button>
+    </div>
+  </div>
+</div>
 
-  function updateEditorSelect() {
-    if (!currentProject) return;
-    const sel = document.getElementById('editorFileSelect');
-    const prevVal = sel.value;
-    sel.innerHTML = '';
-    currentProject.files.forEach((f, idx) => {
-      sel.innerHTML += `<option value="${idx}">${f.path}</option>`;
-    });
-    if (prevVal && currentProject.files[prevVal]) sel.value = prevVal;
-    openFileInEditor();
-  }
-
-  function openFileInEditor() {
-    const idx = document.getElementById('editorFileSelect').value;
-    if (currentProject && currentProject.files[idx]) {
-      document.getElementById('codeArea').value = currentProject.files[idx].content;
-      document.getElementById('errorDetailPopup').style.display = 'none';
-      analyzeCodeAndRenderGutter();
-    }
-  }
-
-  function onCodeInput() {
-    autoSaveDraft();
-    analyzeCodeAndRenderGutter();
-  }
-
-  function syncScroll() {
-    document.getElementById('lineGutter').scrollTop = document.getElementById('codeArea').scrollTop;
-  }
-
-  function analyzeCodeAndRenderGutter() {
-    const code = document.getElementById('codeArea').value;
-    const lines = code.split('\n');
-    const gutter = document.getElementById('lineGutter');
-    const badge = document.getElementById('errCounterBadge');
-    currentLineErrors = {};
-
-    let stack = [];
-    const pairs = { '(': ')', '{': '}', '[': ']' };
-    const closing = { ')': '(', '}': '{', ']': '[' };
-
-    lines.forEach((lineText, idx) => {
-      const lineNum = idx + 1;
-      const trimmed = lineText.trim();
-
-      const singleQuotes = (lineText.match(/(?<!\\)'/g) || []).length;
-      const doubleQuotes = (lineText.match(/(?<!\\)"/g) || []).length;
-      if (singleQuotes % 2 !== 0 && !trimmed.startsWith('//') && !trimmed.startsWith('#')) {
-        currentLineErrors[lineNum] = `Строка ${lineNum}: Незакрытая одинарная кавычка (')`;
-      } else if (doubleQuotes % 2 !== 0 && !trimmed.startsWith('//') && !trimmed.startsWith('#')) {
-        currentLineErrors[lineNum] = `Строка ${lineNum}: Незакрытая двойная кавычка (")`;
-      }
-
-      for (let ch of lineText) {
-        if (pairs[ch]) {
-          stack.push({ ch, line: lineNum });
-        } else if (closing[ch]) {
-          const last = stack.pop();
-          if (!last || last.ch !== closing[ch]) {
-            currentLineErrors[lineNum] = `Строка ${lineNum}: Лишняя или непарная скобка «${ch}»`;
-          }
-        }
-      }
-    });
-
-    for (let unclosed of stack) {
-      if (!currentLineErrors[unclosed.line]) {
-        currentLineErrors[unclosed.line] = `Строка ${unclosed.line}: Незакрытая скобка «${unclosed.ch}»`;
-      }
-    }
-
-    const errCount = Object.keys(currentLineErrors).length;
-    badge.innerText = errCount > 0 ? `Ошибок: ${errCount}` : '';
-
-    let gutterHtml = '';
-    for (let i = 1; i <= lines.length; i++) {
-      if (currentLineErrors[i]) {
-        gutterHtml += `<div class="line-num"><span class="err-dot" onclick="showLineError(${i})"></span><span>${i}</span></div>`;
-      } else {
-        gutterHtml += `<div class="line-num"><span>${i}</span></div>`;
-      }
-    }
-    gutter.innerHTML = gutterHtml;
-    syncScroll();
-  }
-
-  function showLineError(lineNum) {
-    const popup = document.getElementById('errorDetailPopup');
-    popup.style.display = 'block';
-    popup.innerHTML = `🔴 <b>Ошибка в строке ${lineNum}:</b> ${currentLineErrors[lineNum]}`;
-  }
-
-  function saveCurrentCode() {
-    autoSaveDraft();
-    const box = document.getElementById('saveStatus');
-    box.style.display = 'block';
-    box.style.borderColor = 'var(--success)';
-    box.innerText = '✅ Код сохранён!';
-    setTimeout(() => box.style.display = 'none', 1500);
-  }
-
-  function handleCodeUpload(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      document.getElementById('codeArea').value = evt.target.result;
-      onCodeInput();
-    };
-    reader.readAsText(file);
-  }
-
-  function addPipPackage() {
-    const inp = document.getElementById('pipInput');
-    const pkg = inp.value.trim();
-    if (!pkg || !currentProject) return;
-    if (!currentProject.pip) currentProject.pip = [];
-    if (!currentProject.pip.includes(pkg)) currentProject.pip.push(pkg);
-    inp.value = '';
-    renderPipList();
-    autoSaveDraft();
-  }
-
-  function removePipPackage(idx) {
-    currentProject.pip.splice(idx, 1);
-    renderPipList();
-    autoSaveDraft();
-  }
-
-  function renderPipList() {
-    const box = document.getElementById('pipList');
-    if (!currentProject || !currentProject.pip || currentProject.pip.length === 0) {
-      box.innerHTML = 'Пакеты pip не добавлены.';
-      return;
-    }
-    box.innerHTML = currentProject.pip.map((p, i) =>
-      `<span style="display:inline-block; background:#231542; padding:4px 10px; border-radius:8px; margin:4px 4px 0 0;">
-        📦 ${p} <b onclick="removePipPackage(${i})" style="color:#fca5a5; margin-left:6px; cursor:pointer;">×</b>
-      </span>`
-    ).join('');
-  }
-
-  function renderLivePreview() {
-    if (!currentProject) return;
-    const frame = document.getElementById('previewFrame');
-    frame.srcdoc = '';
-
-    const indexFile = currentProject.files.find(f => f.path === 'index.html') || currentProject.files[0];
-    let html = indexFile ? indexFile.content : '<h1>Пусто</h1>';
-
-    const cssFiles = currentProject.files.filter(f => f.path.endsWith('.css')).map(f => `<style>${f.content}</style>`).join('\n');
-    const jsFiles = currentProject.files.filter(f => f.path.endsWith('.js')).map(f => `<script>${f.content}<\/script>`).join('\n');
-    html = html.replace('</head>', cssFiles + '\n</head>').replace('</body>', jsFiles + '\n</body>');
-
-    setTimeout(() => {
-      frame.srcdoc = html;
-    }, 30);
-  }
-
-  function exportToICloud() {
-    if (!currentProject) return;
-    const filename = (currentProject.appName || 'project') + '.ipaproj';
-    const dataStr = JSON.stringify(currentProject, null, 2);
-
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-      window.webkit.messageHandlers.nativeBuilder.postMessage({
-        action: 'exportProject',
-        filename: filename,
-        data: dataStr
-      });
-    }
-  }
-
-  function importProjectFromICloud(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const imported = JSON.parse(evt.target.result);
-        if (!imported.files) throw new Error('Неверный формат');
-        upsertProject(imported);
-        renderSavedProjects();
-        openWorkspace(imported);
-      } catch (err) {
-        showLiveContainerAlert('Ошибка', err.message);
-      }
-    };
-    reader.readAsText(file);
-  }
-
-  function buildOfflineIPA() {
-    if (!currentProject) return;
-    const btn = document.getElementById('buildBtn');
-    const out = document.getElementById('buildOutput');
-
-    const filesToPack = [...currentProject.files];
-    if (currentProject.pip && currentProject.pip.length > 0) {
-      filesToPack.push({
-        path: 'requirements.txt',
-        lang: 'txt',
-        content: currentProject.pip.join('\n')
-      });
-    }
-
-    btn.innerText = 'Сборка на процессоре iPhone...';
-    out.style.display = 'block';
-    out.style.borderColor = 'var(--accent)';
-    out.innerText = 'Вшиваем новую иконку, код и упаковываем в .ipa...';
-
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativeBuilder) {
-      window.webkit.messageHandlers.nativeBuilder.postMessage({
-        action: 'buildIPA',
-        appName: currentProject.appName,
-        bundleId: currentProject.bundleId,
-        files: filesToPack,
-        iconBase64: currentProject.iconBase64
-      });
-    }
-  }
-
-  function onNativeBuildSuccess(filename) {
-    const btn = document.getElementById('buildBtn');
-    const out = document.getElementById('buildOutput');
-    btn.innerText = 'Собрать 1 IPA на телефон';
-    out.style.borderColor = 'var(--success)';
-    out.innerHTML = `
-      <b>✅ Файл «${filename}» собран!</b><br><br>
-      • Новая иконка и Bundle ID (<code>${currentProject.bundleId}</code>) записаны.<br>
-      • Выбери <b>Install as new</b> в LiveContainer, если ставишь поверх старой версии.
-    `;
-  }
-
-  function onNativeBuildError(errMsg) {
-    const btn = document.getElementById('buildBtn');
-    const out = document.getElementById('buildOutput');
-    btn.innerText = 'Собрать 1 IPA на телефон';
-    out.style.borderColor = 'var(--danger)';
-    out.innerText = '❌ Ошибка сборки: ' + errMsg;
-  }
-</script>
+<script src="app.js"></script>
 </body>
 </html>
