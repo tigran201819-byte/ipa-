@@ -22,10 +22,14 @@ icon_contents = {
 }
 
 found_icons = glob.glob("app_code/icon.*") + glob.glob("app_code/icon/AppIcon.*")
+has_root_icons = False
 if found_icons:
     src = found_icons[0]
+    os.makedirs("Resources", exist_ok=True)
     os.system(f'sips -s format png -z 1024 1024 "{src}" --out Assets.xcassets/AppIcon.appiconset/icon-1024.png')
-    os.system(f'sips -s format png -z 180 180 "{src}" --out app_code/AppIcon60x60@3x.png')
+    os.system(f'sips -s format png -z 120 120 "{src}" --out Resources/AppIcon60x60@2x.png')
+    os.system(f'sips -s format png -z 180 180 "{src}" --out Resources/AppIcon60x60@3x.png')
+    has_root_icons = True
 
 with open("Assets.xcassets/AppIcon.appiconset/Contents.json", "w") as f:
     json.dump(icon_contents, f, indent=2)
@@ -36,6 +40,7 @@ with open("Assets.xcassets/Contents.json", "w") as f:
 swift_code = '''import UIKit
 import WebKit
 import Compression
+import UniformTypeIdentifiers
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -49,7 +54,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
-class MainViewController: UIViewController, WKScriptMessageHandler {
+class MainViewController: UIViewController, WKScriptMessageHandler, UIDocumentPickerDelegate {
     var webView: WKWebView!
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -84,7 +89,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         if action == "buildIPA" {
             let appName = (payload["appName"] as? String) ?? "CustomApp"
             let bundleId = (payload["bundleId"] as? String) ?? "com.custom.app"
-            let files = (payload["files"] as? [[String: String]]) ?? []
+            let files = (payload["files"] as? [[String: Any]]) ?? []
             let iconB64 = payload["iconBase64"] as? String
 
             DispatchQueue.global(qos: .userInitiated).async {
@@ -110,18 +115,43 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             DispatchQueue.main.async {
                 self.shareFile(url: fileURL)
             }
+        } else if action == "pickIPA" {
+            DispatchQueue.main.async {
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .archive, .item], asCopy: true)
+                picker.delegate = self
+                picker.allowsMultipleSelection = false
+                self.present(picker, animated: true)
+            }
         } else if action == "parseIPA" {
             guard let b64 = payload["data"] as? String,
-                  let ipaData = Data(base64Encoded: b64) else { return }
+                  let ipaData = Data(base64Encoded: b64) else {
+                self.sendExtractResult(["error": "Не удалось декодировать файл .ipa."])
+                return
+            }
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = self.extractIPA(data: ipaData)
-                if let jsonData = try? JSONSerialization.data(withJSONObject: result, options: []),
-                   let jsonStr = String(data: jsonData, encoding: .utf8) {
-                    let escaped = jsonStr.replacingOccurrences(of: "\\\\", with: "\\\\\\\\").replacingOccurrences(of: "'", with: "\\\\'")
-                    DispatchQueue.main.async {
-                        self.webView.evaluateJavaScript("onIPAExtracted('\\(escaped)')")
-                    }
-                }
+                self.sendExtractResult(result)
+            }
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let fileURL = urls.first else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let ipaData = try? Data(contentsOf: fileURL) {
+                let result = self.extractIPA(data: ipaData)
+                self.sendExtractResult(result)
+            } else {
+                self.sendExtractResult(["error": "Нет доступа к файлу. Включи Fix File Picker в настройках LiveContainer."])
+            }
+        }
+    }
+
+    func sendExtractResult(_ result: [String: Any]) {
+        if let jsonData = try? JSONSerialization.data(withJSONObject: result, options: []) {
+            let b64 = jsonData.base64EncodedString()
+            DispatchQueue.main.async {
+                self.webView.evaluateJavaScript("onIPAExtractedB64('\\(b64)')")
             }
         }
     }
@@ -160,20 +190,22 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         var foundAppName = "ExtractedApp"
         var foundBundleId = "com.extracted.app"
         var foundIconB64 = ""
+        var hasDRM = false
 
         let entries = PureSwiftZip.unzipEntries(data: data)
         if entries.isEmpty {
-            return ["error": "Не удалось открыть архив IPA. Файл повреждён или зашифрован."]
+            return ["error": "Не удалось распаковать архив IPA. Возможно, это не ZIP/IPA или файл повреждён."]
         }
 
-        let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "xml", "plist", "lua", "swift", "c", "cpp", "h"]
+        let textExts = ["html", "htm", "js", "css", "py", "json", "txt", "lua", "swift", "c", "cpp", "h"]
 
         for entry in entries {
             let name = entry.name
             if name.hasSuffix("/") { continue }
 
             if name.contains("SC_Info/") || name.hasSuffix(".sinf") || name.hasSuffix(".supf") {
-                warnings.append("Обнаружена защита FairPlay DRM: расшифровка бинарника невозможна.")
+                hasDRM = true
+                continue
             }
 
             let fileName = (name as NSString).lastPathComponent
@@ -192,17 +224,25 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             }
 
             if (fileName.contains("AppIcon") || fileName.lowercased().contains("icon")) && ext == "png" && foundIconB64.isEmpty {
-                if UIImage(data: entry.data) != nil {
-                    foundIconB64 = entry.data.base64EncodedString()
+                if let img = UIImage(data: entry.data) {
+                    let format = UIGraphicsImageRendererFormat()
+                    format.opaque = true
+                    format.scale = 1.0
+                    let resized = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format).image { _ in
+                        img.draw(in: CGRect(x: 0, y: 0, width: 256, height: 256))
+                    }
+                    if let png = resized.pngData() {
+                        foundIconB64 = png.base64EncodedString()
+                    }
                 }
                 continue
             }
 
-            if name.contains("_CodeSignature/") || name.hasSuffix(".mobileprovision") || name.hasSuffix("Assets.car") || name.hasSuffix(".nib") {
+            if name.contains("_CodeSignature/") || name.contains("Frameworks/") || name.hasSuffix(".mobileprovision") || name.hasSuffix("Assets.car") || name.hasSuffix(".nib") {
                 continue
             }
 
-            if textExts.contains(ext) {
+            if textExts.contains(ext) && extractedFiles.count < 25 && entry.data.count <= 262144 {
                 if let text = String(data: entry.data, encoding: .utf8) {
                     var cleanPath = fileName
                     if let range = name.range(of: "app_code/") {
@@ -214,18 +254,19 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
                 } else {
                     warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка")
                 }
-            } else if ext.isEmpty || ext == "dylib" || ext == "framework" {
-                if !fileName.hasPrefix("libswift") {
-                    warnings.append("Не удалось загрузить код \\(fileName). Ошибка: расшифровка")
-                }
             }
         }
 
+        if hasDRM {
+            warnings.insert("Обнаружена защита FairPlay DRM (из App Store): бинарный код зашифрован.", at: 0)
+        }
+
         if extractedFiles.isEmpty {
+            warnings.append("Открытый код (HTML/JS/Python) в этом IPA не найден — приложение скомпилировано в бинарный код.")
             extractedFiles.append([
                 "path": "index.html",
                 "lang": "html",
-                "content": "<!DOCTYPE html>\\n<html lang=\\"ru\\"><head><meta charset=\\"UTF-8\\"></head><body style=\\"background:#000;color:#fff;font-family:-apple-system,sans-serif;padding:24px\\"><h2>Импортированный пакет</h2><p>Открытый код не найден.</p></body></html>"
+                "content": "<!DOCTYPE html>\\n<html lang=\\"ru\\"><head><meta charset=\\"UTF-8\\"></head><body style=\\"background:#000;color:#fff;font-family:-apple-system,sans-serif;padding:24px\\"><h2>\\(foundAppName)</h2><p>Открытый код внутри IPA не найден.</p></body></html>"
             ])
         }
 
@@ -238,7 +279,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         ]
     }
 
-    func assembleIPAOnDevice(appName: String, bundleId: String, files: [[String: String]], iconB64: String?) throws -> URL {
+    func assembleIPAOnDevice(appName: String, bundleId: String, files: [[String: Any]], iconB64: String?) throws -> URL {
         let fm = FileManager.default
         let workDir = fm.temporaryDirectory.appendingPathComponent("ipa_work_\\(UUID().uuidString)")
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
@@ -246,32 +287,35 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
 
         let currentAppURL = Bundle.main.bundleURL
         let payloadDir = workDir.appendingPathComponent("Payload")
-        try fm.createDirectory(at: payloadDir, withIntermediateDirectories: true)
-
         let cleanFolderName = appName.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
         let finalAppName = cleanFolderName.isEmpty ? "CustomApp" : cleanFolderName
         let targetAppURL = payloadDir.appendingPathComponent("\\(finalAppName).app")
-        try fm.copyItem(at: currentAppURL, to: targetAppURL)
+        try fm.createDirectory(at: targetAppURL, withIntermediateDirectories: true)
 
-        try? fm.removeItem(at: targetAppURL.appendingPathComponent("_CodeSignature"))
-        try? fm.removeItem(at: targetAppURL.appendingPathComponent("embedded.mobileprovision"))
-        try? fm.removeItem(at: targetAppURL.appendingPathComponent("Assets.car"))
+        var oldExecName = ""
+        let oldPlistURL = currentAppURL.appendingPathComponent("Info.plist")
+        if let oldData = try? Data(contentsOf: oldPlistURL),
+           let oldDict = try? PropertyListSerialization.propertyList(from: oldData, options: [], format: nil) as? [String: Any],
+           let exec = oldDict["CFBundleExecutable"] as? String {
+            oldExecName = exec
+        }
+        if oldExecName.isEmpty {
+            oldExecName = (Bundle.main.infoDictionary?["CFBundleExecutable"] as? String) ?? currentAppURL.deletingPathExtension().lastPathComponent
+        }
+        let oldExecURL = currentAppURL.appendingPathComponent(oldExecName)
+        let newExecURL = targetAppURL.appendingPathComponent(finalAppName)
+        try fm.copyItem(at: oldExecURL, to: newExecURL)
 
-        let enumerator = fm.enumerator(at: targetAppURL, includingPropertiesForKeys: nil)
-        while let fileURL = enumerator?.nextObject() as? URL {
-            let name = fileURL.lastPathComponent
-            if name.hasPrefix("AppIcon") || name.hasPrefix("Icon") {
-                try? fm.removeItem(at: fileURL)
-            }
+        let oldFrameworks = currentAppURL.appendingPathComponent("Frameworks")
+        if fm.fileExists(atPath: oldFrameworks.path) {
+            try? fm.copyItem(at: oldFrameworks, to: targetAppURL.appendingPathComponent("Frameworks"))
         }
 
         let codeDir = targetAppURL.appendingPathComponent("app_code")
-        try? fm.removeItem(at: codeDir)
         try fm.createDirectory(at: codeDir, withIntermediateDirectories: true)
 
-        // Пишем файлы проекта (если файл data:image/... — декодируем в реальный бинарный PNG)
         for f in files {
-            guard let relPath = f["path"], let content = f["content"] else { continue }
+            guard let relPath = f["path"] as? String, let content = f["content"] as? String else { continue }
             let fileURL = codeDir.appendingPathComponent(relPath)
             try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if content.hasPrefix("data:image/"), let comma = content.range(of: ",") {
@@ -284,7 +328,6 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             try content.write(to: fileURL, atomically: true, encoding: .utf8)
         }
 
-        // Берём иконку из icon/AppIcon.png в проекте, из iconBase64 или генерируем
         let projectIconURL = codeDir.appendingPathComponent("icon/AppIcon.png")
         let sourceImg: UIImage
         if let fileData = try? Data(contentsOf: projectIconURL), let img = UIImage(data: fileData) {
@@ -300,6 +343,7 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
         format.scale = 1.0
 
         let iconVariants: [(String, CGFloat)] = [
+            ("AppIcon60x60.png", 180),
             ("AppIcon60x60@2x.png", 120),
             ("AppIcon60x60@3x.png", 180),
             ("Icon.png", 1024)
@@ -319,40 +363,44 @@ class MainViewController: UIViewController, WKScriptMessageHandler {
             }
         }
 
-        let plistURL = targetAppURL.appendingPathComponent("Info.plist")
-        if let plistData = try? Data(contentsOf: plistURL),
-           var plistDict = try? PropertyListSerialization.propertyList(from: plistData, options: .mutableContainersAndLeaves, format: nil) as? [String: Any] {
-            if let oldExec = plistDict["CFBundleExecutable"] as? String, oldExec != finalAppName {
-                let oldExecURL = targetAppURL.appendingPathComponent(oldExec)
-                let newExecURL = targetAppURL.appendingPathComponent(finalAppName)
-                if fm.fileExists(atPath: oldExecURL.path) {
-                    try? fm.moveItem(at: oldExecURL, to: newExecURL)
-                    plistDict["CFBundleExecutable"] = finalAppName
-                }
-            }
-            plistDict["CFBundleDisplayName"] = appName
-            plistDict["CFBundleName"] = appName
-            plistDict["CFBundleIdentifier"] = bundleId
-            plistDict.removeValue(forKey: "CFBundleIconName")
-            plistDict.removeValue(forKey: "CFBundleIcons~ipad")
-            plistDict["CFBundleIconFile"] = "AppIcon60x60"
-            plistDict["CFBundleIconFiles"] = ["AppIcon60x60"]
-            plistDict["CFBundleIcons"] = [
+        let newPlistDict: [String: Any] = [
+            "CFBundleDevelopmentRegion": "ru",
+            "CFBundleDisplayName": appName,
+            "CFBundleExecutable": finalAppName,
+            "CFBundleIdentifier": bundleId,
+            "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleName": appName,
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0",
+            "CFBundleVersion": "1",
+            "CFBundleSupportedPlatforms": ["iPhoneOS"],
+            "MinimumOSVersion": "15.0",
+            "UIDeviceFamily": [1, 2],
+            "LSRequiresIPhoneOS": true,
+            "UIFileSharingEnabled": true,
+            "LSSupportsOpeningDocumentsInPlace": true,
+            "UIUserInterfaceStyle": "Dark",
+            "UILaunchScreen": [String: Any](),
+            "CFBundleIconFile": "AppIcon60x60",
+            "CFBundleIconFiles": ["AppIcon60x60"],
+            "CFBundleIcons": [
                 "CFBundlePrimaryIcon": [
                     "CFBundleIconFiles": ["AppIcon60x60"],
                     "UIPrerenderedIcon": true
                 ]
             ]
-            if let newPlistData = try? PropertyListSerialization.data(fromPropertyList: plistDict, format: .xml, options: 0) {
-                try newPlistData.write(to: plistURL)
-            }
-        }
+        ]
+
+        let plistURL = targetAppURL.appendingPathComponent("Info.plist")
+        let newPlistData = try PropertyListSerialization.data(fromPropertyList: newPlistDict, format: .xml, options: 0)
+        try newPlistData.write(to: plistURL)
 
         let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let outIPA = docsDir.appendingPathComponent("\\(finalAppName).ipa")
         try? fm.removeItem(at: outIPA)
 
-        try PureSwiftZip.zipDirectory(sourceDir: workDir, destZip: outIPA)
+        let execRelPath = "Payload/\\(finalAppName).app/\\(finalAppName)"
+        try PureSwiftZip.zipDirectory(sourceDir: workDir, destZip: outIPA, execRelPath: execRelPath)
         return outIPA
     }
 }
@@ -398,12 +446,16 @@ class PureSwiftZip {
                 let lNameLen = Int(data.readUInt16(at: localHeaderOffset + 26))
                 let lExtraLen = Int(data.readUInt16(at: localHeaderOffset + 28))
                 let dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen
-                if dataStart + compSize <= count {
+                if dataStart >= 0 && compSize >= 0 && dataStart + compSize <= count {
                     let compData = data.subdata(in: dataStart..<(dataStart + compSize))
                     if compMethod == 0 {
                         results.append(ZipEntry(name: name, data: compData))
-                    } else if compMethod == 8, let decompressed = inflateRaw(data: compData, expectedSize: max(uncompSize, 1024)) {
-                        results.append(ZipEntry(name: name, data: decompressed))
+                    } else if compMethod == 8 {
+                        if uncompSize == 0 {
+                            results.append(ZipEntry(name: name, data: Data()))
+                        } else if let decompressed = inflateRaw(data: compData, expectedSize: uncompSize) {
+                            results.append(ZipEntry(name: name, data: decompressed))
+                        }
                     }
                 }
             }
@@ -413,7 +465,7 @@ class PureSwiftZip {
     }
 
     static func inflateRaw(data: Data, expectedSize: Int) -> Data? {
-        var outSize = max(expectedSize * 2, 65536)
+        var outSize = max(expectedSize + 1024, 65536)
         for _ in 0..<4 {
             var destBuffer = [UInt8](repeating: 0, count: outSize)
             let decodedCount = data.withUnsafeBytes { rawBuf -> Int in
@@ -428,22 +480,25 @@ class PureSwiftZip {
         return nil
     }
 
-    static func zipDirectory(sourceDir: URL, destZip: URL) throws {
+    static func zipDirectory(sourceDir: URL, destZip: URL, execRelPath: String) throws {
         let fm = FileManager.default
         var archiveData = Data()
         var centralDirectory = Data()
         var entryCount: UInt16 = 0
+        let basePath = sourceDir.resolvingSymlinksInPath().path
 
         let enumerator = fm.enumerator(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey], options: [])!
         for case let fileURL as URL in enumerator {
             let resourceValues = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
             if resourceValues.isDirectory == true { continue }
 
-            let relPath = fileURL.path.replacingOccurrences(of: sourceDir.path + "/", with: "")
+            let fullPath = fileURL.resolvingSymlinksInPath().path
+            let relPath = fullPath.hasPrefix(basePath + "/") ? String(fullPath.dropFirst(basePath.count + 1)) : fileURL.lastPathComponent
             let nameData = relPath.data(using: .utf8)!
             let fileData = try Data(contentsOf: fileURL)
             let crc = crc32(data: fileData)
             let localOffset = UInt32(archiveData.count)
+            let perms: UInt32 = (relPath == execRelPath) ? 0x81ed0000 : 0x81a40000
 
             var localHeader = Data()
             localHeader.appendUInt32(0x04034b50)
@@ -478,7 +533,7 @@ class PureSwiftZip {
             cdHeader.appendUInt16(0)
             cdHeader.appendUInt16(0)
             cdHeader.appendUInt16(0)
-            cdHeader.appendUInt32(0x81a40000)
+            cdHeader.appendUInt32(perms)
             cdHeader.appendUInt32(localOffset)
             cdHeader.append(nameData)
 
@@ -529,9 +584,11 @@ extension Data {
         append(Data(bytes: &v, count: 4))
     }
     func readUInt16(at offset: Int) -> UInt16 {
+        guard offset >= 0, offset + 2 <= count else { return 0 }
         return self.subdata(in: offset..<(offset + 2)).withUnsafeBytes { $0.load(as: UInt16.self).littleEndian }
     }
     func readUInt32(at offset: Int) -> UInt32 {
+        guard offset >= 0, offset + 4 <= count else { return 0 }
         return self.subdata(in: offset..<(offset + 4)).withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
     }
 }
@@ -549,10 +606,24 @@ info_plist = f'''<?xml version="1.0" encoding="UTF-8"?>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon60x60</string>
     <key>CFBundleIconFiles</key>
     <array>
         <string>AppIcon60x60</string>
     </array>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>AppIcon60x60</string>
+            </array>
+            <key>UIPrerenderedIcon</key>
+            <true/>
+        </dict>
+    </dict>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -583,6 +654,8 @@ with open("Sources/App.swift", "w", encoding="utf-8") as f:
 with open("Sources/Info.plist", "w", encoding="utf-8") as f:
     f.write(info_plist)
 
+res_block = "      - path: Resources\n" if has_root_icons else ""
+
 project_yml = f'''name: {app_name}
 options:
   bundleIdPrefix: com.custom
@@ -596,7 +669,7 @@ targets:
         excludes:
           - Info.plist
       - path: Assets.xcassets
-      - path: app_code
+{res_block}      - path: app_code
         type: folder
     settings:
       base:
